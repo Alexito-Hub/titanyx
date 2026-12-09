@@ -1,0 +1,10 @@
+id = "dev.auralix.libretro-thumbnails"
+name = "Carátulas de libretro-thumbnails"
+version = "1.0.0"
+authors = ["Auralix"]
+description = "Carátulas, capturas y pantallas de título del proyecto libretro-thumbnails."
+min-auralix = "0.1"
+
+[metadata-source]
+provider = "libretro-thumbnails"
+media = ["box-2d", "screenshot", "title-screen"]

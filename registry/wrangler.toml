@@ -1,0 +1,15 @@
+# Configuración del Worker del registro. NO está desplegado.
+# Antes de desplegar:
+#   1. wrangler r2 bucket create auralix-plugins
+#   2. Cambia `routes` por tu dominio (o quita la sección para usar *.workers.dev).
+name = "auralix-plugins-registry"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "PLUGINS"
+bucket_name = "auralix-plugins"
+
+# [[routes]]
+# pattern = "plugins.tu-dominio.example"
+# custom_domain = true

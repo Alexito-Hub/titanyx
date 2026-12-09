@@ -1,0 +1,28 @@
+[package]
+name = "auralix-runner"
+description = "Proceso efímero que ejecuta UN núcleo libretro (vídeo, audio, mandos)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Compila SDL3 desde código fuente y lo enlaza estático (requiere CMake).
+# Sin esta feature, SDL3.dll / libSDL3.so debe estar instalado en el sistema.
+bundled-sdl = ["sdl3/build-from-source-static"]
+
+[dependencies]
+auralix-libretro.workspace = true
+auralix-input.workspace = true
+auralix-ipc.workspace = true
+sdl3.workspace = true
+interprocess.workspace = true
+crossbeam-channel.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+mimalloc.workspace = true
+
+[lints]
+workspace = true

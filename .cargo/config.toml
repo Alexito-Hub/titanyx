@@ -1,0 +1,5 @@
+# sdl3-sys (sin features) enlaza contra `SDL3.lib` pero no sabe dónde está.
+# `scripts/setup-sdl3.ps1` deja la librería de importación en esta carpeta.
+# La ruta es relativa a la raíz del workspace, desde donde Cargo invoca rustc.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-L", "native=vendor/SDL3/lib/x64"]

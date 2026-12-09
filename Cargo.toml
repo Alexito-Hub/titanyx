@@ -1,0 +1,103 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+default-members = ["apps/auralix", "apps/auralix-runner"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+# Los núcleos libretro son mayoritariamente GPL: el frontend también lo es.
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+# --- Crates internos ---------------------------------------------------------
+auralix-libretro = { path = "crates/auralix-libretro" }
+auralix-input    = { path = "crates/auralix-input" }
+auralix-ipc      = { path = "crates/auralix-ipc" }
+auralix-library  = { path = "crates/auralix-library" }
+auralix-scraper  = { path = "crates/auralix-scraper" }
+auralix-launcher = { path = "crates/auralix-launcher" }
+auralix-installer = { path = "crates/auralix-installer" }
+auralix-plugins  = { path = "crates/auralix-plugins" }
+
+# --- FFI / emulación ---------------------------------------------------------
+libloading = "0.9"                                   # dlopen de los .dll/.so de libretro
+sdl3       = { version = "0.23", default-features = false }  # mandos, ventana, audio
+memmap2    = "0.9"                                   # ROMs mapeadas, no copiadas a RAM
+
+# --- UI del launcher ---------------------------------------------------------
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "accesskit", "x11", "wayland"] }
+image  = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+lru    = "0.19"
+rfd    = "0.18"                                    # diálogo nativo para elegir carpetas
+chrono = { version = "0.4", default-features = false, features = ["clock"] }  # reloj de la barra de título
+
+# --- Async / red (solo en el proceso launcher) -------------------------------
+tokio        = { version = "1.54", default-features = false, features = ["rt", "macros", "sync", "fs", "time", "io-util"] }
+reqwest      = { version = "0.13", default-features = false, features = ["native-tls", "http2", "json", "stream", "charset"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+governor     = "0.10"
+
+# --- Catálogo ----------------------------------------------------------------
+rusqlite  = { version = "0.43", features = ["bundled"] }
+crc32fast = "1.5"
+sha1      = "0.11"
+walkdir   = "3.1"
+
+# --- Instalador -----------------------------------------------------------------
+zip          = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }  # solo descompresión
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["util"] }  # sin compresor ni AES
+sha2         = "0.11"
+
+# --- Plugins --------------------------------------------------------------------
+ed25519-dalek = "3.0"
+base64        = "0.23"
+semver        = { version = "1", features = ["serde"] }
+url           = "2.5"
+getrandom     = "0.4"
+
+# --- IPC / serialización -----------------------------------------------------
+interprocess = "2.4"
+serde        = { version = "1", features = ["derive"] }
+serde_json   = "1"
+postcard     = { version = "1.1", features = ["use-std"] }
+toml         = "1.2"
+
+# --- Infraestructura ---------------------------------------------------------
+anyhow             = "1"
+thiserror          = "2"
+tracing            = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+crossbeam-channel  = "0.5"
+directories        = "6"
+mimalloc           = { version = "0.1", default-features = false }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+# Las dependencias (y sobre todo los cálculos de vídeo/audio) se optimizan
+# incluso en debug: un emulador a opt-level 0 no llega a 60 fps.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"      # un panic nunca debe cruzar la frontera FFI
+strip = "symbols"
+
+# Release con símbolos para perfilar (cargo build --profile profiling)
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"

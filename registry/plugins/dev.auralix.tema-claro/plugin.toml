@@ -1,0 +1,18 @@
+id = "dev.auralix.tema-claro"
+name = "Tema claro"
+version = "1.0.0"
+authors = ["Auralix"]
+description = "Fondo claro y tarjetas con más contraste."
+min-auralix = "0.1"
+
+[theme]
+accent = "#0F9F94"
+background = "#F2F4F8"
+surface = "#FFFFFF"
+text = "#151922"
+muted = "#5B6475"
+corner-radius = 26
+
+[theme.tiles]
+snes = ["#8B7CF6", "#4534B8"]
+ps2 = ["#2A4FB8", "#0C1A52"]

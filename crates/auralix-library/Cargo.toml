@@ -1,0 +1,18 @@
+[package]
+name = "auralix-library"
+description = "Catálogo de juegos en SQLite, escaneo incremental y hashing en streaming"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+crc32fast.workspace = true
+sha1.workspace = true
+walkdir.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

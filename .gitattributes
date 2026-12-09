@@ -1,0 +1,10 @@
+# Finales de línea uniformes en el repositorio.
+* text=auto eol=lf
+
+# Los scripts de PowerShell se quedan en CRLF (y UTF-8 con BOM) para Windows PowerShell 5.1.
+*.ps1 text eol=crlf
+
+# Binarios que nunca deben tratarse como texto.
+*.png binary
+*.dll binary
+*.lib binary

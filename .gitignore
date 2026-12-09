@@ -1,0 +1,46 @@
+/target
+*.sqlite
+*.sqlite-*
+/cores
+/system
+/media
+*.part
+/vendor
+
+# Nunca se versionan juegos, BIOS, firmwares ni partidas: los aporta cada usuario.
+/roms
+/bios
+/saves
+*.sfc
+*.smc
+*.nes
+*.gba
+*.gb
+*.gbc
+*.n64
+*.z64
+*.v64
+*.iso
+*.bin
+*.cue
+*.chd
+*.pbp
+*.cso
+*.rvz
+*.wbfs
+*.gcm
+*.pkg
+*.PUP
+# Romsets de arcade (FBNeo) y comprimidos
+*.zip
+*.7z
+
+# Registro de plugins: salida del CI y claves privadas
+/out
+clave*.txt
+*.key
+*signing-key*
+
+# Herramientas
+.wrangler/
+node_modules/
