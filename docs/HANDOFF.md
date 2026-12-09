@@ -13,7 +13,7 @@ los comandos.
 | SDL3 | 3.4.22 precompilado en `vendor/SDL3/lib/x64` (`scripts/setup-sdl3.ps1`) |
 | Node | 22 (solo para `npx wrangler@4`) |
 | Datos del usuario | `%APPDATA%\Auralix\Auralix\data\`: `library.sqlite`, `emulators.toml`, `settings.toml`, `cores/`, `emulators/`, `plugins/`, `homebrew/`, `saves/`, `media/` |
-| Repositorio | **No es un repositorio git todavía.** Recomendado: `git init` y un primer commit antes de grandes cambios |
+| Repositorio | Git local, rama `main` (primer commit `e12de00`). **Sin remoto todavía.** `.gitattributes` fija LF (CRLF en `.ps1`) |
 
 ## 2. Qué funciona (y cómo se ha verificado)
 
@@ -75,10 +75,10 @@ Cada tarea incluye dónde tocar y cómo saber que está terminada.
 
 ### P0: base sólida
 
-- **T1. Control de versiones.** `git init`, revisar `.gitignore`, primer
-  commit y repositorio remoto.
-  *Hecho cuando:* `git status` limpio y `vendor/`, `target/` y las claves
-  fuera del repositorio.
+- **T1. Repositorio remoto.** Git local hecho: rama `main`, `vendor/`,
+  `target/`, ROMs y claves ya excluidos. Falta crear el remoto (GitHub) y
+  subirlo, pidiéndoselo antes al usuario.
+  *Hecho cuando:* `git push` funciona y el README se ve en el remoto.
 - **T2. Partida real de principio a fin.** Con una ROM homebrew libre de SNES
   o NES, lanzarla desde la interfaz, jugar, guardar y cargar estado, y salir.
   *Hecho cuando:* funciona con el mando y el launcher vuelve al inicio y
