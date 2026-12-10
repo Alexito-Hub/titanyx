@@ -1,9 +1,9 @@
 id = "dev.auralix.tema-claro"
 name = "Tema claro"
 version = "1.0.0"
-authors = ["Auralix"]
+authors = ["Titanyx"]
 description = "Fondo claro y tarjetas con más contraste."
-min-auralix = "0.1"
+min-titanyx = "0.1"
 
 [theme]
 accent = "#0F9F94"

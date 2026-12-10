@@ -37,6 +37,7 @@
 
 # Registro de plugins: salida del CI y claves privadas
 /out
+/dist
 clave*.txt
 *.key
 *signing-key*

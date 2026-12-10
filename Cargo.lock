@@ -207,6 +207,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrayref"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76a2e8124351fda1ef8aaaa3bbd7ebbcb486bbcd4225aca0aa0d84bb2db8fecb"
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -399,161 +405,6 @@ dependencies = [
  "atspi-common",
  "serde",
  "zbus",
-]
-
-[[package]]
-name = "auralix"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "auralix-installer",
- "auralix-ipc",
- "auralix-launcher",
- "auralix-library",
- "auralix-plugins",
- "auralix-scraper",
- "chrono",
- "crossbeam-channel",
- "directories",
- "eframe",
- "futures-util",
- "image",
- "lru",
- "mimalloc",
- "reqwest",
- "rfd",
- "sdl3",
- "semver",
- "serde",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "auralix-input"
-version = "0.1.0"
-dependencies = [
- "auralix-libretro",
- "sdl3",
- "tracing",
-]
-
-[[package]]
-name = "auralix-installer"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "reqwest",
- "serde",
- "serde_json",
- "sevenz-rust2",
- "sha2",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "zip",
-]
-
-[[package]]
-name = "auralix-ipc"
-version = "0.1.0"
-dependencies = [
- "interprocess",
- "postcard",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "auralix-launcher"
-version = "0.1.0"
-dependencies = [
- "auralix-installer",
- "auralix-ipc",
- "auralix-library",
- "crossbeam-channel",
- "directories",
- "interprocess",
- "sdl3",
- "serde",
- "thiserror 2.0.21",
- "toml",
- "tracing",
-]
-
-[[package]]
-name = "auralix-library"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "rusqlite",
- "sha1",
- "thiserror 2.0.21",
- "walkdir 3.1.0",
-]
-
-[[package]]
-name = "auralix-libretro"
-version = "0.1.0"
-dependencies = [
- "libloading 0.9.1",
- "memmap2",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "auralix-plugins"
-version = "0.1.0"
-dependencies = [
- "base64",
- "ed25519-dalek",
- "getrandom 0.4.4",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "toml",
- "url",
-]
-
-[[package]]
-name = "auralix-runner"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "auralix-input",
- "auralix-ipc",
- "auralix-libretro",
- "crossbeam-channel",
- "interprocess",
- "mimalloc",
- "sdl3",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "auralix-scraper"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "governor",
- "reqwest",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "auralix-testcore"
-version = "0.1.0"
-dependencies = [
- "auralix-libretro",
 ]
 
 [[package]]
@@ -984,6 +835,12 @@ dependencies = [
  "once_cell",
  "parking_lot_core",
 ]
+
+[[package]]
+name = "data-url"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "digest"
@@ -1434,6 +1291,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
+name = "filtra"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4fe2f96c3e8a70b25d12e19aee14e2680d8a8655e568debdc42803873014adc"
+dependencies = [
+ "filtra_core",
+ "filtra_kernels",
+ "filtra_types",
+]
+
+[[package]]
+name = "filtra_core"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d882e6081d3977a22432dd752f4b031e0ec36b0dc7b038dd245b48c79b59a85"
+dependencies = [
+ "filtra_types",
+]
+
+[[package]]
+name = "filtra_kernels"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db6d702fd6fdb7ee6853aa518ede0e9eeb872f3ae0808e461d9f9c0ab2b851dc"
+dependencies = [
+ "fearless_simd",
+ "filtra_core",
+ "filtra_types",
+]
+
+[[package]]
+name = "filtra_types"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41f1c187a92e1ee39a2e70ca7c569d53302c13ed721cce8deefe834595263d9f"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1455,6 +1349,12 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
+
+[[package]]
+name = "float-cmp"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "fnv"
@@ -2070,6 +1970,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ico"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d75e94d66081e4d8dcd098bd8dc5254800fea14a26389b298410158d834de167"
+dependencies = [
+ "byteorder",
+ "png",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2199,6 +2109,12 @@ dependencies = [
  "byteorder-lite",
  "quick-error",
 ]
+
+[[package]]
+name = "imagesize"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
 name = "indexmap"
@@ -3208,6 +3124,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pico-args"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
+
+[[package]]
 name = "pin-project"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3592,6 +3514,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "resvg"
+version = "0.51.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "30b1d5d388d99fc4d575e4bb7c649638990e4468b1f4ac17ac6a92f974f96851"
+dependencies = [
+ "filtra",
+ "log",
+ "pico-args",
+ "rgb",
+ "svgtypes",
+ "tiny-skia",
+ "usvg",
+]
+
+[[package]]
 name = "rfd"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3620,6 +3557,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgb"
+version = "0.8.53"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3631,6 +3577,15 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -4065,6 +4020,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "simplecss"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a9c6883ca9c3c7c90e888de77b7a5c849c779d25d74a1269b0218b14e8b136c"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4189,10 +4153,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "strict-num"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
+dependencies = [
+ "float-cmp",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "svgtypes"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f12b12995e3638c70618c1facb1ce65302f6a6f706b675f07c58a5d7391120e"
+dependencies = [
+ "kurbo",
+ "siphasher",
+]
 
 [[package]]
 name = "syn"
@@ -4313,6 +4296,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiny-skia"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47ffee5eaaf5527f630fb0e356b90ebdec84d5d18d937c5e440350f88c5a91ea"
+dependencies = [
+ "arrayref",
+ "arrayvec",
+ "bytemuck",
+ "cfg-if",
+ "log",
+ "png",
+ "tiny-skia-path",
+]
+
+[[package]]
+name = "tiny-skia-path"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edca365c3faccca67d06593c5980fa6c57687de727a03131735bb85f01fdeeb9"
+dependencies = [
+ "arrayref",
+ "bytemuck",
+ "strict-num",
+]
+
+[[package]]
 name = "tinystr"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4320,6 +4329,185 @@ checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
  "zerovec",
+]
+
+[[package]]
+name = "titanyx"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "crossbeam-channel",
+ "directories",
+ "eframe",
+ "futures-util",
+ "image",
+ "lru",
+ "mimalloc",
+ "raw-window-handle",
+ "reqwest",
+ "rfd",
+ "sdl3",
+ "semver",
+ "serde",
+ "sevenz-rust2",
+ "titanyx-installer",
+ "titanyx-ipc",
+ "titanyx-launcher",
+ "titanyx-library",
+ "titanyx-plugins",
+ "titanyx-runner",
+ "titanyx-scraper",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "walkdir 3.1.0",
+ "windows-sys 0.61.2",
+ "winresource",
+ "zip",
+]
+
+[[package]]
+name = "titanyx-brandgen"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ico",
+ "resvg",
+]
+
+[[package]]
+name = "titanyx-input"
+version = "0.1.0"
+dependencies = [
+ "sdl3",
+ "titanyx-libretro",
+ "tracing",
+]
+
+[[package]]
+name = "titanyx-installer"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "zip",
+]
+
+[[package]]
+name = "titanyx-ipc"
+version = "0.1.0"
+dependencies = [
+ "interprocess",
+ "memmap2",
+ "postcard",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "titanyx-launcher"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "directories",
+ "interprocess",
+ "sdl3",
+ "serde",
+ "sevenz-rust2",
+ "thiserror 2.0.21",
+ "titanyx-installer",
+ "titanyx-ipc",
+ "titanyx-library",
+ "toml",
+ "tracing",
+ "walkdir 3.1.0",
+ "zip",
+]
+
+[[package]]
+name = "titanyx-library"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "rusqlite",
+ "sha1",
+ "thiserror 2.0.21",
+ "walkdir 3.1.0",
+]
+
+[[package]]
+name = "titanyx-libretro"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libloading 0.9.1",
+ "memmap2",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "titanyx-plugins"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "ed25519-dalek",
+ "getrandom 0.4.4",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "toml",
+ "url",
+ "zip",
+]
+
+[[package]]
+name = "titanyx-runner"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "directories",
+ "interprocess",
+ "sdl3",
+ "titanyx-input",
+ "titanyx-ipc",
+ "titanyx-libretro",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "titanyx-scraper"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "governor",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "titanyx-testcore"
+version = "0.1.0"
+dependencies = [
+ "titanyx-libretro",
 ]
 
 [[package]]
@@ -4634,6 +4822,26 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "usvg"
+version = "0.51.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df9fda038c83cfdaa2e872e0ca3256df6e5c31961285e316e642520c66d72074"
+dependencies = [
+ "data-url",
+ "filtra_types",
+ "imagesize",
+ "kurbo",
+ "log",
+ "pico-args",
+ "roxmltree",
+ "simplecss",
+ "siphasher",
+ "strict-num",
+ "svgtypes",
+ "tiny-skia-path",
 ]
 
 [[package]]
@@ -5389,6 +5597,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winresource"
+version = "0.1.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
+dependencies = [
+ "toml",
+ "version_check",
 ]
 
 [[package]]

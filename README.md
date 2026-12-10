@@ -1,4 +1,4 @@
-# Auralix
+# Titanyx
 
 Frontend de emulación nativo en Rust, con interfaz de consola, pensado para
 gastar poca memoria.
@@ -10,7 +10,7 @@ gastar poca memoria.
 - **Plugins verificados** (temas, catálogos homebrew con licencia libre,
   fuentes de carátulas), con índice firmado alojado en Cloudflare.
 
-Auralix **no descarga juegos, BIOS ni firmwares**: tú aportas los tuyos.
+Titanyx **no descarga juegos, BIOS ni firmwares**: tú aportas los tuyos.
 
 ## Empezar (Windows)
 
@@ -29,7 +29,7 @@ cargo build
 Abre el launcher:
 
 ```powershell
-.\target\debug\auralix.exe
+.\target\debug\titanyx.exe
 ```
 
 Necesitas Rust ≥ 1.95 y las MSVC Build Tools.

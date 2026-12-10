@@ -1,0 +1,16 @@
+[package]
+name = "titanyx-brandgen"
+description = "Genera los iconos PNG/ICO de Titanyx a partir de assets/brand/titanyx-mark.svg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+resvg = { version = "0.51", default-features = false }
+ico = "0.6"
+anyhow.workspace = true
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-# Registro de plugins de Auralix
+# Registro de plugins de Titanyx
 
 El diseño completo está en [../docs/PLUGINS.md](../docs/PLUGINS.md). Esta
 carpeta tiene lo necesario para publicarlo en Cloudflare; **todavía no está
@@ -17,15 +17,15 @@ Todos los comandos se ejecutan desde la raíz del workspace.
 
 1. Valida todos los plugins:
    ```powershell
-   cargo run -p auralix-plugins --bin auralix-registry -- validate registry/plugins/*/plugin.toml
+   cargo run -p titanyx-plugins --bin titanyx-registry -- validate registry/plugins/*/plugin.toml
    ```
 2. Genera el índice y copia los ficheros publicables a `out/`:
    ```powershell
-   cargo run -p auralix-plugins --bin auralix-registry -- index registry/plugins out https://plugins.tu-dominio.example
+   cargo run -p titanyx-plugins --bin titanyx-registry -- index registry/plugins out https://plugins.tu-dominio.example
    ```
 3. Firma el índice. La clave va en un secreto del CI y nunca en el repo:
    ```powershell
-   cargo run -p auralix-plugins --bin auralix-registry -- sign out/index.json $env:AURALIX_KEY_FILE
+   cargo run -p titanyx-plugins --bin titanyx-registry -- sign out/index.json $env:TITANYX_KEY_FILE
    ```
 4. Sube los ficheros a R2, primero los plugins y al final el índice y su firma:
    ```powershell
@@ -41,10 +41,10 @@ Todos los comandos se ejecutan desde la raíz del workspace.
 ## Primera vez: clave de firma
 
 ```powershell
-cargo run -p auralix-plugins --bin auralix-registry -- keygen auralix-2027 clave-registro.txt
+cargo run -p titanyx-plugins --bin titanyx-registry -- keygen titanyx-2027 clave-registro.txt
 ```
 
 El comando imprime la clave pública como línea `TrustedKey { … }`; pégala en
-`OFFICIAL_KEYS` (`crates/auralix-plugins/src/registry.rs`). Guarda el fichero
+`OFFICIAL_KEYS` (`crates/titanyx-plugins/src/registry.rs`). Guarda el fichero
 de la clave privada como secreto del CI y bórralo de tu disco. Hasta que
 `OFFICIAL_KEYS` tenga una clave, el cliente rechaza cualquier índice.

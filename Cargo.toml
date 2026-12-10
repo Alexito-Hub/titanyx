@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
-default-members = ["apps/auralix", "apps/auralix-runner"]
+default-members = ["apps/titanyx"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,14 +13,14 @@ publish = false
 
 [workspace.dependencies]
 # --- Crates internos ---------------------------------------------------------
-auralix-libretro = { path = "crates/auralix-libretro" }
-auralix-input    = { path = "crates/auralix-input" }
-auralix-ipc      = { path = "crates/auralix-ipc" }
-auralix-library  = { path = "crates/auralix-library" }
-auralix-scraper  = { path = "crates/auralix-scraper" }
-auralix-launcher = { path = "crates/auralix-launcher" }
-auralix-installer = { path = "crates/auralix-installer" }
-auralix-plugins  = { path = "crates/auralix-plugins" }
+titanyx-libretro = { path = "crates/titanyx-libretro" }
+titanyx-input    = { path = "crates/titanyx-input" }
+titanyx-ipc      = { path = "crates/titanyx-ipc" }
+titanyx-library  = { path = "crates/titanyx-library" }
+titanyx-scraper  = { path = "crates/titanyx-scraper" }
+titanyx-launcher = { path = "crates/titanyx-launcher" }
+titanyx-installer = { path = "crates/titanyx-installer" }
+titanyx-plugins  = { path = "crates/titanyx-plugins" }
 
 # --- FFI / emulación ---------------------------------------------------------
 libloading = "0.9"                                   # dlopen de los .dll/.so de libretro

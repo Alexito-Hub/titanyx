@@ -26,7 +26,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $profileDir = if ($Release) { "release" } else { "debug" }
-$cargoArgs = @("build", "-p", "auralix-testcore", "-p", "auralix-runner")
+$cargoArgs = @("build", "-p", "titanyx-testcore", "-p", "titanyx")
 if ($Release) { $cargoArgs += "--release" }
 
 Push-Location $root
@@ -42,12 +42,12 @@ if (-not (Test-Path (Join-Path $bin "SDL3.dll"))) {
     throw "Falta SDL3.dll en $bin. Ejecuta antes .\scripts\setup-sdl3.ps1"
 }
 
-$work = Join-Path $env:TEMP "auralix-testcore"
+$work = Join-Path $env:TEMP "titanyx-testcore"
 New-Item -ItemType Directory -Force $work | Out-Null
-Set-Content -Path (Join-Path $work "dummy.test") -Value "AURALIX" -NoNewline
+Set-Content -Path (Join-Path $work "dummy.test") -Value "TITANYX" -NoNewline
 
 $spec = [ordered]@{
-    core_path   = (Join-Path $bin "auralix_testcore.dll")
+    core_path   = (Join-Path $bin "titanyx_testcore.dll")
     rom_path    = (Join-Path $work "dummy.test")
     system_dir  = $work
     save_dir    = (Join-Path $work "saves")
@@ -57,9 +57,9 @@ $spec = [ordered]@{
 $specPath = Join-Path $work "spec.json"
 $spec | ConvertTo-Json | Set-Content -Path $specPath -Encoding UTF8
 
-if ($Seconds -gt 0) { $env:AURALIX_EXIT_AFTER_SECS = "$Seconds" }
+if ($Seconds -gt 0) { $env:TITANYX_EXIT_AFTER_SECS = "$Seconds" }
 try {
-    & (Join-Path $bin "auralix-runner.exe") "@$specPath"
+    & (Join-Path $bin "titanyx.exe") --runner "@$specPath"
 } finally {
-    Remove-Item Env:\AURALIX_EXIT_AFTER_SECS -ErrorAction SilentlyContinue
+    Remove-Item Env:\TITANYX_EXIT_AFTER_SECS -ErrorAction SilentlyContinue
 }

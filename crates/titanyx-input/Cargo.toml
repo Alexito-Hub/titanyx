@@ -1,0 +1,16 @@
+[package]
+name = "titanyx-input"
+description = "Mandos SDL3 con hotplug, traducidos a RetroPad de libretro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+titanyx-libretro.workspace = true
+sdl3.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

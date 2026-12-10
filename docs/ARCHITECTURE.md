@@ -1,4 +1,4 @@
-# Auralix: arquitectura
+# Titanyx: arquitectura
 
 ## 1. Modelo híbrido
 
@@ -19,22 +19,22 @@ compartidos), que es la parte más costosa de un frontend.
 ## 2. Procesos
 
 ```
-┌────────────────────── auralix (launcher) ──────────────────────┐
+┌────────────────────── titanyx (launcher) ──────────────────────┐
 │ UI egui (reactiva)          Catalog (SQLite WAL)               │
 │ hilo "background": tokio current_thread → scraper              │
 │ por partida: hilo game-watch (+ hilo ipc-server si es runner)  │
 └──────────┬─────────────────────────────────────┬───────────────┘
            │ socket local (postcard)             │ spawn + CLI
-┌──────────▼────────── auralix-runner ──┐  ┌─────▼──────────────────────┐
+┌──────────▼────────── titanyx-runner ──┐  ┌─────▼──────────────────────┐
 │ 1 núcleo libretro + SDL3 (software)   │  │ PCSX2 / Dolphin / RPCS3 /  │
 └───────────────────────────────────────┘  │ shadPS4 a pantalla completa│
                                            └────────────────────────────┘
 ```
 
-### Sesión de juego (`auralix-launcher::session`)
+### Sesión de juego (`titanyx-launcher::session`)
 
 1. **Runner:** el launcher crea el listener (named pipe
-   `auralix-<pid>-<n>.sock`) **antes** de lanzar el proceso, así que no hay
+   `titanyx-<pid>-<n>.sock`) **antes** de lanzar el proceso, así que no hay
    carrera. El hilo `ipc-server` acepta con sondeo no bloqueante (máx. 20 s, o
    hasta que el proceso muera) y reenvía `FromRunner` a la UI.
    `GameSession::send` manda `ToRunner` (pausa, reset, savestates, salir).
@@ -77,21 +77,21 @@ Antes de lanzar PCSX2, SDL3 se inicializa, enumera los mandos y se cierra
 claves de botones de `[Pad1]`/`[Pad2]` (`SDL-<n>/A`, `SDL-<n>/+LeftTrigger`…)
 y `[InputSources] SDL = true`. Se conservan los comentarios, el resto de
 ajustes y los finales de línea. La escritura es atómica y la primera vez se
-guarda `PCSX2.ini.auralix-bak`. Si `PCSX2.ini` no existe (PCSX2 nunca se ha
+guarda `PCSX2.ini.titanyx-bak`. Si `PCSX2.ini` no existe (PCSX2 nunca se ha
 ejecutado), no se toca nada.
 
 ## 3. Crates
 
 | Crate | Responsabilidad | Depende de |
 |---|---|---|
-| `auralix-libretro` | FFI escrito a mano, `Core` (carga, run, savestates), callbacks en `thread_local` | libloading, memmap2 |
-| `auralix-input` | SDL3 Gamepad → RetroPad, hotplug, puertos estables | libretro, sdl3 |
-| `auralix-ipc` | `LaunchSpec`, `ToRunner`/`FromRunner`, framing u32+postcard | interprocess |
-| `auralix-library` | SQLite, escaneo incremental, CRC32+SHA-1 en streaming | rusqlite, walkdir |
-| `auralix-scraper` | Cola acotada, semáforo, rate-limit, descarga en streaming | tokio, reqwest, governor |
-| `auralix-launcher` | `System` → `Backend`, `emulators.toml`, sesiones, IPC (servidor), mandos para PCSX2 | ipc, interprocess, sdl3 (solo sondeo) |
-| `apps/auralix` | UI, orquestación | todos menos libretro/input |
-| `apps/auralix-runner` | Bucle de emulación | libretro, input, ipc, sdl3 |
+| `titanyx-libretro` | FFI escrito a mano, `Core` (carga, run, savestates), callbacks en `thread_local` | libloading, memmap2 |
+| `titanyx-input` | SDL3 Gamepad → RetroPad, hotplug, puertos estables | libretro, sdl3 |
+| `titanyx-ipc` | `LaunchSpec`, `ToRunner`/`FromRunner`, framing u32+postcard | interprocess |
+| `titanyx-library` | SQLite, escaneo incremental, CRC32+SHA-1 en streaming | rusqlite, walkdir |
+| `titanyx-scraper` | Cola acotada, semáforo, rate-limit, descarga en streaming | tokio, reqwest, governor |
+| `titanyx-launcher` | `System` → `Backend`, `emulators.toml`, sesiones, IPC (servidor), mandos para PCSX2 | ipc, interprocess, sdl3 (solo sondeo) |
+| `apps/titanyx` | UI, orquestación | todos menos libretro/input |
+| `apps/titanyx-runner` | Bucle de emulación | libretro, input, ipc, sdl3 |
 
 Regla: **el launcher nunca carga un núcleo** (SDL solo se usa un instante, para sondear mandos), y el runner
 nunca enlaza tokio, reqwest ni egui. Cada binario solo carga lo que usa.
@@ -104,7 +104,7 @@ nunca enlaza tokio, reqwest ni egui. Cada binario solo carga lo que usa.
 | Un único buffer de frame reutilizado; audio en `Vec` reutilizado | runner `Shared`, `Session.audio` |
 | Hash con buffer fijo de 64 KiB (una ISO de 4 GB no entra en RAM) | `library::hash_file` |
 | Catálogo en SQLite con `cache_size` de 2 MiB y páginas de 200 filas | `Catalog` |
-| Cola del scraper acotada (64) + 3 descargas a la vez + lotes de 32 | `auralix-scraper`, `background.rs` |
+| Cola del scraper acotada (64) + 3 descargas a la vez + lotes de 32 | `titanyx-scraper`, `background.rs` |
 | Imágenes escritas a disco en streaming (`.part` → rename) | `download_to` |
 | Carátulas: LRU de 128 texturas de 128 px; se vacía al lanzar un juego | `thumbnails.rs` |
 | Scraper en pausa mientras se juega (se reanuda al detectar el cierre) | `background.rs`, `session.rs` |
@@ -148,7 +148,7 @@ cargo test --workspace
 
 - `.cargo/config.toml` añade `vendor/SDL3/lib/x64` a la búsqueda del
   enlazador, donde está `SDL3.lib` (librería de importación).
-- `SDL3.dll` debe estar junto a `auralix.exe` y `auralix-runner.exe`; el
+- `SDL3.dll` debe estar junto a `titanyx.exe` y `titanyx-runner.exe`; el
   script lo copia a `target\debug` y `target\release` (vuelve a ejecutarlo
   tras `cargo clean`).
 - La versión de SDL3 debe ser igual o mayor que la de las cabeceras de
@@ -157,15 +157,15 @@ cargo test --workspace
 
 ## 9. Verificación sin ROMs
 
-`auralix-testcore` es un núcleo libretro propio (cdylib): degradado animado
+`titanyx-testcore` es un núcleo libretro propio (cdylib): degradado animado
 320×240 XRGB8888, tono de 48 kHz, cuadrado movido por la cruceta y
 savestates de 16 bytes. Permite probar todo el frontend sin juegos.
 
 | Prueba | Comando | Qué cubre |
 |---|---|---|
-| Host libretro (automática) | `cargo build -p auralix-testcore` y `cargo test -p auralix-libretro` | Carga FFI, vídeo, audio, input, savestates, un núcleo por proceso |
-| IPC real | `cargo test -p auralix-launcher --test runner_ipc -- --ignored` | Listener, conexión, `Started`, `SaveState`, `Quit`, código de salida |
-| Mandos | `cargo test -p auralix-launcher --test controllers -- --ignored --nocapture` | Sondeo SDL y el `PCSX2.ini` resultante |
+| Host libretro (automática) | `cargo build -p titanyx-testcore` y `cargo test -p titanyx-libretro` | Carga FFI, vídeo, audio, input, savestates, un núcleo por proceso |
+| IPC real | `cargo test -p titanyx-launcher --test runner_ipc -- --ignored` | Listener, conexión, `Started`, `SaveState`, `Quit`, código de salida |
+| Mandos | `cargo test -p titanyx-launcher --test controllers -- --ignored --nocapture` | Sondeo SDL y el `PCSX2.ini` resultante |
 | Visual/manual | `.\scripts\run-testcore.ps1` | Ventana, sonido, mando o teclado (flechas, Z/X, Enter, Esc) |
 
 Medido el 2026-12-09 (debug, Windows 11, ventana):
@@ -177,14 +177,14 @@ Medido el 2026-12-09 (debug, Windows 11, ventana):
 - **RAM del runner:** 66 MiB de working set y 58 MiB privada, con 21 hilos, casi
   todo del renderer de SDL y el driver gráfico.
 
-El runner registra estas métricas cada 5 s (`auralix_runner::stats`). La
-variable `AURALIX_EXIT_AFTER_SECS` lo cierra solo, para pruebas automáticas.
+El runner registra estas métricas cada 5 s (`titanyx_runner::stats`). La
+variable `TITANYX_EXIT_AFTER_SECS` lo cierra solo, para pruebas automáticas.
 
 ## 10. Biblioteca: cómo entran los juegos
 
-Auralix no descarga juegos. El usuario añade las carpetas donde guarda los
+Titanyx no descarga juegos. El usuario añade las carpetas donde guarda los
 suyos, ya sea con **Biblioteca → Añadir carpeta…** o con
-`auralix --add-folder <ruta>` (lo opuesto es `--remove-folder`).
+`titanyx --add-folder <ruta>` (lo opuesto es `--remove-folder`).
 
 **Escaneo** (hilo `library-scan`, con conexión SQLite propia):
 
@@ -196,7 +196,7 @@ suyos, ya sea con **Biblioteca → Añadir carpeta…** o con
 - Solo se hashean (CRC32 y SHA-1) los ficheros de hasta 64 MiB. Las imágenes
   de disco se identifican por su cabecera.
 
-**Detección del sistema** (`auralix-launcher::detect`, de más a menos fiable):
+**Detección del sistema** (`titanyx-launcher::detect`, de más a menos fiable):
 
 | Prueba | Sistema |
 |---|---|
@@ -222,7 +222,7 @@ Limitaciones conocidas:
 
 ## 11. Interfaz e instalación automática
 
-**Interfaz** (`apps/auralix/src/ui`), de estilo consola y diseño propio, sin
+**Interfaz** (`apps/titanyx/src/ui`), de estilo consola y diseño propio, sin
 recursos ni marcas de terceros:
 
 - **Ventana sin marco del sistema.** La barra de título es propia: se
@@ -242,7 +242,7 @@ recursos ni marcas de terceros:
   - Teclado: flechas, Enter y Esc o Retroceso.
   - SDL se cierra mientras hay un juego abierto, para no competir por el mando.
 
-**Instalación automática** (`auralix-installer`, hilo `installs`). Al entrar en
+**Instalación automática** (`titanyx-installer`, hilo `installs`). Al entrar en
 un sistema, o al elegir un juego, se instala lo que falte:
 
 | Sistema | Paquete | Origen oficial | Verificación |
@@ -266,7 +266,7 @@ Cómo funciona:
 - Las BIOS y firmwares no se descargan nunca; la pantalla de cada sistema
   explica cómo obtenerlos legalmente.
 
-Prueba real: `cargo test -p auralix-installer --test real_install -- --ignored`
+Prueba real: `cargo test -p titanyx-installer --test real_install -- --ignored`
 instala `pcsx_rearmed` y PCSX2 (unos 27 MB) en una carpeta temporal.
 
 ## 12. Interfaz v2: escenario y fila de juegos
@@ -275,7 +275,7 @@ instala `pcsx_rearmed` y PCSX2 (unos 27 MB) en una carpeta temporal.
   - **Fondo «aurora»:** bandas de luz animadas, teñidas con el color de la
     consola elegida.
   - **Tipografía:** Bahnschrift para títulos y Segoe UI para texto. Se cargan
-    de Windows y no se distribuyen con Auralix; en otros sistemas se usan las
+    de Windows y no se distribuyen con Titanyx; en otros sistemas se usan las
     fuentes de egui.
   - **Formas:** marcos con chaflanes y botones inclinados.
 - **Selector de consolas** (`ui/home.rs`), de izquierda a derecha:
@@ -296,6 +296,6 @@ instala `pcsx_rearmed` y PCSX2 (unos 27 MB) en una carpeta temporal.
 - **Entrada.**
   - La navegación se lee solo en la primera pasada de egui, para que una
     pulsación no cuente dos veces cuando egui repite el frame.
-  - `AURALIX_NO_GAMEPAD=1` desactiva el mando, para pruebas automáticas con
+  - `TITANYX_NO_GAMEPAD=1` desactiva el mando, para pruebas automáticas con
     teclado.
-  - `RUST_LOG=auralix=debug` registra cada acción de navegación.
+  - `RUST_LOG=titanyx=debug` registra cada acción de navegación.

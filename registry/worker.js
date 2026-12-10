@@ -1,4 +1,4 @@
-// Worker del registro de plugins de Auralix (Cloudflare Workers + R2).
+// Worker del registro de plugins de Titanyx (Cloudflare Workers + R2).
 //
 // Sirve SOLO lectura y SOLO estos objetos del bucket:
 //   /index.json, /index.json.sig, /plugins/<id>-<versión>.toml

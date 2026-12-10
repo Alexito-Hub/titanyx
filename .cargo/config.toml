@@ -2,4 +2,6 @@
 # `scripts/setup-sdl3.ps1` deja la librería de importación en esta carpeta.
 # La ruta es relativa a la raíz del workspace, desde donde Cargo invoca rustc.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-L", "native=vendor/SDL3/lib/x64"]
+# crt-static: el runtime de C/C++ va dentro del .exe (no hace falta el
+# redistribuible de Visual C++ en el equipo del usuario).
+rustflags = ["-L", "native=vendor/SDL3/lib/x64", "-C", "target-feature=+crt-static"]

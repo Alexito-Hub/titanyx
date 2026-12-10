@@ -1,0 +1,21 @@
+[package]
+name = "titanyx-libretro"
+description = "Carga dinámica de núcleos libretro y puente FFI seguro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+# Puente C para la interfaz de registro variádica de libretro (log_shim.c).
+cc = "1.2"
+
+[dependencies]
+libloading.workspace = true
+memmap2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

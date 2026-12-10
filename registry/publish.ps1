@@ -6,14 +6,14 @@
     Orden de subida: primero los plugins y al final index.json y su firma, para
     que ningún cliente vea un índice que apunte a ficheros aún no subidos.
     La clave privada nunca está en el repositorio (por defecto se lee de
-    %USERPROFILE%\.auralix\registry-signing-key.txt).
+    %USERPROFILE%\.titanyx\registry-signing-key.txt).
 
 .EXAMPLE
     .\registry\publish.ps1
 #>
 param(
     [string]$BaseUrl = "https://auralix-plugins-registry.alessandrovillogas02.workers.dev",
-    [string]$KeyFile = (Join-Path $env:USERPROFILE ".auralix\registry-signing-key.txt"),
+    [string]$KeyFile = (Join-Path $env:USERPROFILE ".titanyx\registry-signing-key.txt"),
     [string]$Bucket = "auralix-plugins"
 )
 
@@ -25,10 +25,10 @@ if (-not (Test-Path $KeyFile)) { throw "No se encuentra la clave de firma: $KeyF
 Push-Location $root
 try {
     if (Test-Path $out) { Remove-Item -Recurse -Force $out -Confirm:$false }
-    $env:AURALIX_INDEX_DATE = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    cargo run --quiet -p auralix-plugins --bin auralix-registry -- index registry/plugins $out $BaseUrl
+    $env:TITANYX_INDEX_DATE = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    cargo run --quiet -p titanyx-plugins --bin titanyx-registry -- index registry/plugins $out $BaseUrl
     if ($LASTEXITCODE -ne 0) { throw "El índice no se pudo generar (¿plugin no válido?)" }
-    cargo run --quiet -p auralix-plugins --bin auralix-registry -- sign (Join-Path $out "index.json") $KeyFile
+    cargo run --quiet -p titanyx-plugins --bin titanyx-registry -- sign (Join-Path $out "index.json") $KeyFile
     if ($LASTEXITCODE -ne 0) { throw "No se pudo firmar el índice" }
 
     Push-Location (Join-Path $root "registry")
@@ -46,6 +46,6 @@ try {
     }
     Write-Host "Registro publicado en $BaseUrl"
 } finally {
-    Remove-Item Env:\AURALIX_INDEX_DATE -ErrorAction SilentlyContinue
+    Remove-Item Env:\TITANYX_INDEX_DATE -ErrorAction SilentlyContinue
     Pop-Location
 }

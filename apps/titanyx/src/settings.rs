@@ -1,0 +1,340 @@
+//! Ajustes persistentes del usuario (`data/settings.toml`) y perfilador de hardware
+//! para adaptar automáticamente el rendimiento entre Máximo rendimiento, Equilibrado HD
+//! y Alta calidad visual.
+
+use std::path::{Path, PathBuf};
+
+use titanyx_launcher::pcsx2::Pcsx2PerformanceConfig;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PerformanceProfile {
+    /// Detecta CPU, RAM y GPU del dispositivo y elige el perfil óptimo (Equilibrado por defecto).
+    Auto,
+    /// Prioridad absoluta a 60 fps estables (PS2 1x nativa, filtrado ligero).
+    Performance,
+    /// Predeterminado de fábrica: PS2 2x HD (720p), Vulkan/D3D12, MTVU y panorámico 16:9.
+    #[default]
+    Balanced,
+    /// Máxima nitidez visual: PS2 3x Full HD (1080p) y filtrado anisotrópico 8x.
+    HighQuality,
+}
+
+impl PerformanceProfile {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Performance, Self::Balanced, Self::HighQuality];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automático",
+            Self::Performance => "Máximo rendimiento",
+            Self::Balanced => "Equilibrado HD",
+            Self::HighQuality => "Alta calidad",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Performance => "Rendimiento",
+            Self::Balanced => "Equilibrado",
+            Self::HighQuality => "Alta calidad",
+        }
+    }
+
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Auto => "Se adapta automáticamente a la CPU, RAM y GPU de este equipo.",
+            Self::Performance => "PS2 a 1x nativa · máxima fluidez para equipos modestos o integradas.",
+            Self::Balanced => "PS2 a 2x HD (720p) · Vulkan/D3D12 · óptimo para la mayoría de PCs.",
+            Self::HighQuality => "PS2 a 3x Full HD (1080p) · anisotrópico 8x · ideal para GPU dedicada.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AspectRatio {
+    #[default]
+    Auto,
+    Classic4x3,
+    Widescreen16x9,
+    Fill,
+}
+
+impl AspectRatio {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Classic4x3, Self::Widescreen16x9, Self::Fill];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automático",
+            Self::Classic4x3 => "4:3 Clásico",
+            Self::Widescreen16x9 => "16:9 Panorámico",
+            Self::Fill => "Llenar pantalla",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VideoFilter {
+    #[default]
+    Sharp,
+    Smooth,
+}
+
+impl VideoFilter {
+    pub const ALL: [Self; 2] = [Self::Sharp, Self::Smooth];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sharp => "Nítido (píxel)",
+            Self::Smooth => "Suave (bilineal)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Ps2Renderer {
+    #[default]
+    Auto,
+    Vulkan,
+    D3d12,
+    D3d11,
+    OpenGl,
+}
+
+impl Ps2Renderer {
+    pub const ALL: [Self; 5] = [Self::Auto, Self::Vulkan, Self::D3d12, Self::D3d11, Self::OpenGl];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (GPU)",
+            Self::Vulkan => "Vulkan",
+            Self::D3d12 => "Direct3D 12",
+            Self::D3d11 => "Direct3D 11",
+            Self::OpenGl => "OpenGL",
+        }
+    }
+
+    pub fn pcsx2_id(self) -> i32 {
+        match self {
+            Self::Auto => -1,
+            Self::Vulkan => 14,
+            Self::D3d12 => 12,
+            Self::D3d11 => 13,
+            Self::OpenGl => 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Ps2Resolution {
+    #[default]
+    FollowProfile,
+    X1,
+    X2,
+    X3,
+    X4,
+}
+
+impl Ps2Resolution {
+    pub const ALL: [Self; 5] = [Self::FollowProfile, Self::X1, Self::X2, Self::X3, Self::X4];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FollowProfile => "Según perfil",
+            Self::X1 => "1x Nativa",
+            Self::X2 => "2x HD (720p)",
+            Self::X3 => "3x Full HD",
+            Self::X4 => "4x (1440p)",
+        }
+    }
+}
+
+/// Capacidades detectadas del equipo local (para perfil Automático y recomendaciones).
+#[derive(Debug, Clone)]
+pub struct HardwareProfile {
+    pub cpu_threads: usize,
+    pub ram_gb: u32,
+    pub gpu_name: String,
+    pub recommended: PerformanceProfile,
+}
+
+impl HardwareProfile {
+    pub fn detect(gpu_name: String) -> Self {
+        let cpu_threads = std::thread::available_parallelism().map_or(4, usize::from);
+        let ram_gb = crate::embed::system_ram_gb();
+        let recommended = recommend_tier(cpu_threads, ram_gb, &gpu_name);
+        Self { cpu_threads, ram_gb, gpu_name, recommended }
+    }
+
+    pub fn summary(&self) -> String {
+        let gpu = if self.gpu_name.is_empty() {
+            "GPU del sistema".to_owned()
+        } else {
+            shorten_gpu_name(&self.gpu_name)
+        };
+        format!("{} hilos · {} GB RAM · {}", self.cpu_threads, self.ram_gb, gpu)
+    }
+}
+
+fn recommend_tier(cpu_threads: usize, ram_gb: u32, gpu: &str) -> PerformanceProfile {
+    let g = gpu.to_ascii_lowercase();
+    let low_gpu = g.contains("microsoft basic")
+        || g.contains("llvmpipe")
+        || g.contains("swiftshader")
+        || g.contains("intel(r) hd")
+        || g.contains("intel hd")
+        || g.contains("uhd graphics 6")
+        || g.contains("celeron");
+    if cpu_threads <= 4 || ram_gb <= 6 || low_gpu {
+        return PerformanceProfile::Performance;
+    }
+    let strong_gpu = g.contains("rtx")
+        || g.contains("gtx 16")
+        || g.contains("gtx 107")
+        || g.contains("gtx 108")
+        || g.contains("rx 6")
+        || g.contains("rx 7")
+        || g.contains("rx 8")
+        || g.contains("rx 5700")
+        || g.contains("rx 5600")
+        || g.contains("arc a7")
+        || g.contains("arc b");
+    if strong_gpu && cpu_threads >= 8 && ram_gb >= 12 {
+        return PerformanceProfile::HighQuality;
+    }
+    PerformanceProfile::Balanced
+}
+
+fn shorten_gpu_name(raw: &str) -> String {
+    let trimmed = raw
+        .split('/')
+        .next()
+        .unwrap_or(raw)
+        .replace("(TM)", "")
+        .replace("(R)", "")
+        .replace("NVIDIA GeForce ", "GeForce ")
+        .replace("AMD Radeon(TM) ", "Radeon ");
+    trimmed.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct Settings {
+    /// `id` del plugin de tema activo; `None` = tema de serie.
+    pub active_theme: Option<String>,
+    /// Perfil global (por defecto: Equilibrado HD; con modo Automático y 3 niveles manuales).
+    pub performance_profile: PerformanceProfile,
+    pub aspect_ratio: AspectRatio,
+    pub video_filter: VideoFilter,
+    pub vsync: bool,
+    pub ps2_renderer: Ps2Renderer,
+    pub ps2_resolution: Ps2Resolution,
+    pub ps2_widescreen_patches: bool,
+    pub volume: u8,
+    pub muted: bool,
+    pub language_spanish: bool,
+    pub auto_save_on_exit: bool,
+    pub show_fps: bool,
+    #[serde(skip)]
+    path: PathBuf,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            active_theme: None,
+            performance_profile: PerformanceProfile::Balanced,
+            aspect_ratio: AspectRatio::Auto,
+            video_filter: VideoFilter::Sharp,
+            vsync: true,
+            ps2_renderer: Ps2Renderer::Auto,
+            ps2_resolution: Ps2Resolution::FollowProfile,
+            ps2_widescreen_patches: true,
+            volume: 100,
+            muted: false,
+            language_spanish: true,
+            auto_save_on_exit: true,
+            show_fps: true,
+            path: PathBuf::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        let mut settings: Self = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default();
+        settings.volume = settings.volume.min(100);
+        settings.path = path.to_path_buf();
+        settings
+    }
+
+    pub fn save(&self) {
+        if self.path.as_os_str().is_empty() {
+            return;
+        }
+        let result = toml::to_string_pretty(self)
+            .map_err(|e| e.to_string())
+            .and_then(|text| std::fs::write(&self.path, text).map_err(|e| e.to_string()));
+        if let Err(error) = result {
+            tracing::warn!(%error, "no se pudieron guardar los ajustes");
+        }
+    }
+
+    /// Resuelve `Auto` al perfil efectivo según el hardware del dispositivo.
+    pub fn resolved_profile(&self, hw: &HardwareProfile) -> PerformanceProfile {
+        match self.performance_profile {
+            PerformanceProfile::Auto => hw.recommended,
+            explicit => explicit,
+        }
+    }
+
+    /// Construye la configuración de motor optimizada para PS2 a partir del perfil y ajustes.
+    pub fn pcsx2_performance_config(&self, hw: &HardwareProfile) -> Pcsx2PerformanceConfig {
+        let tier = self.resolved_profile(hw);
+        let (default_scale, af, mtvu) = match tier {
+            PerformanceProfile::Performance => (1u8, 0u8, hw.cpu_threads >= 3),
+            PerformanceProfile::Balanced | PerformanceProfile::Auto => (2u8, 4u8, hw.cpu_threads >= 4),
+            PerformanceProfile::HighQuality => (3u8, 8u8, hw.cpu_threads >= 4),
+        };
+        let upscale_multiplier = match self.ps2_resolution {
+            Ps2Resolution::FollowProfile => default_scale,
+            Ps2Resolution::X1 => 1,
+            Ps2Resolution::X2 => 2,
+            Ps2Resolution::X3 => 3,
+            Ps2Resolution::X4 => 4,
+        };
+        let aspect_ratio = match self.aspect_ratio {
+            AspectRatio::Auto => {
+                if self.ps2_widescreen_patches {
+                    "16:9".to_owned()
+                } else {
+                    "Auto 4:3/3:2".to_owned()
+                }
+            }
+            AspectRatio::Classic4x3 => "Auto 4:3/3:2".to_owned(),
+            AspectRatio::Widescreen16x9 => "16:9".to_owned(),
+            AspectRatio::Fill => "Stretch".to_owned(),
+        };
+        Pcsx2PerformanceConfig {
+            renderer: self.ps2_renderer.pcsx2_id(),
+            upscale_multiplier,
+            aspect_ratio,
+            widescreen_patches: self.ps2_widescreen_patches && self.aspect_ratio != AspectRatio::Classic4x3,
+            anisotropic_filtering: af,
+            vsync: self.vsync,
+            mtvu,
+            embedded_window: true,
+            volume_pct: if self.muted { 0 } else { self.volume.min(100) },
+            save_state_on_shutdown: self.auto_save_on_exit,
+            language_spanish: self.language_spanish,
+        }
+    }
+}
