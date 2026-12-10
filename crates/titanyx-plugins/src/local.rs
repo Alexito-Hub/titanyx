@@ -3,8 +3,8 @@
 //! Viven en `data/local-plugins/<id>/`, completamente separados del registro
 //! oficial firmado (`data/plugins/`). El registro remoto nunca puede instalar
 //! ni ejecutar un plugin local: solo el usuario lo importa explícitamente
-//! desde un paquete comprimido (`.titanyx-plugin` / `.zip`) o un manifiesto
-//! `local-plugin.toml`.
+//! desde un paquete comprimido (`.titanyx-plugin`, `.auralix-plugin` o `.zip`)
+//! o un manifiesto `local-plugin.toml`.
 
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,6 +16,7 @@ use crate::store::MAX_MANIFEST_BYTES;
 
 pub const LOCAL_MANIFEST_FILE: &str = "local-plugin.toml";
 pub const LOCAL_ARCHIVE_EXT: &str = "titanyx-plugin";
+pub const LEGACY_ARCHIVE_EXT: &str = "auralix-plugin";
 
 /// Manifiesto `local-plugin.toml` de un plugin local ejecutable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,8 @@ pub struct LocalPluginManifest {
     #[serde(default)]
     pub description: String,
     /// Versiones de Titanyx compatibles (p. ej. `"0.1"`).
+    /// Acepta también `min-auralix` por compatibilidad con paquetes e instalaciones anteriores.
+    #[serde(alias = "min-auralix")]
     pub min_titanyx: semver::VersionReq,
     pub runner: LocalRunnerSpec,
 }
@@ -143,9 +146,11 @@ pub fn parse_stream_event(line: &str) -> Result<LocalStreamEvent, serde_json::Er
 }
 
 pub fn is_archive_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case(LOCAL_ARCHIVE_EXT) || e.eq_ignore_ascii_case("zip"))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        e.eq_ignore_ascii_case(LOCAL_ARCHIVE_EXT)
+            || e.eq_ignore_ascii_case(LEGACY_ARCHIVE_EXT)
+            || e.eq_ignore_ascii_case("zip")
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -191,8 +196,9 @@ impl LocalStore {
             .filter_map(|entry| {
                 let dir = entry.path();
                 let text = std::fs::read_to_string(dir.join(LOCAL_MANIFEST_FILE)).ok()?;
-                let manifest: LocalPluginManifest = toml::from_str(&text).ok()?;
+                let mut manifest: LocalPluginManifest = toml::from_str(&text).ok()?;
                 validate_manifest(&manifest).ok()?;
+                heal_relocated_runner_paths(&mut manifest, &dir);
                 (entry.file_name().to_string_lossy() == manifest.id)
                     .then_some(InstalledLocalPlugin { manifest, dir })
             })
@@ -206,7 +212,7 @@ impl LocalStore {
     }
 
     /// Instala un plugin local desde:
-    /// - un paquete comprimido `.titanyx-plugin` o `.zip` (se extrae entero en
+    /// - un paquete comprimido `.titanyx-plugin`, `.auralix-plugin` o `.zip` (se extrae entero en
     ///   `data/local-plugins/<id>/` conservando `config.toml`, `downloads/`,
     ///   `state/`, `logs/` y `custom_sources/*.py` si ya estaba instalado), o
     /// - un fichero `local-plugin.toml` o carpeta local (modo desarrollo).
@@ -391,6 +397,46 @@ fn resolve_runner_paths(manifest: &mut LocalPluginManifest, base_dir: &Path) {
     {
         let resolved_dl = clean_join(&workdir, dl_dir);
         manifest.runner.download_dir = Some(resolved_dl.to_string_lossy().into_owned());
+    }
+}
+
+/// Si la carpeta del plugin se movió o migró sin actualizar `local-plugin.toml`
+/// (por ejemplo, al pasar de Auralix a Titanyx o al copiar la carpeta de datos),
+/// reubica `workdir`, `command` y `download_dir` hacia la carpeta real `dir`.
+fn heal_relocated_runner_paths(manifest: &mut LocalPluginManifest, dir: &Path) {
+    let Some(raw_workdir) = manifest.runner.workdir.clone() else {
+        return;
+    };
+    let old_workdir = Path::new(&raw_workdir);
+    if old_workdir.exists() || !dir.is_dir() {
+        return;
+    }
+    let dir_norm = normalize_existing(dir);
+    let rebase = |raw: &str| -> Option<PathBuf> {
+        let p = Path::new(raw);
+        if let Ok(rel) = p.strip_prefix(old_workdir) {
+            return Some(dir_norm.join(rel));
+        }
+        let norm_raw = raw.replace('/', "\\");
+        let norm_old = raw_workdir.replace('/', "\\");
+        let prefix = if norm_old.ends_with('\\') { norm_old } else { format!("{norm_old}\\") };
+        if norm_raw.len() > prefix.len() && norm_raw[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+            return Some(dir_norm.join(&norm_raw[prefix.len()..]));
+        }
+        None
+    };
+
+    if !Path::new(&manifest.runner.command).exists()
+        && let Some(rebased_cmd) = rebase(&manifest.runner.command)
+        && rebased_cmd.exists()
+    {
+        manifest.runner.command = rebased_cmd.to_string_lossy().into_owned();
+    }
+    manifest.runner.workdir = Some(dir_norm.to_string_lossy().into_owned());
+    if let Some(dl) = manifest.runner.download_dir.as_deref()
+        && let Some(rebased_dl) = rebase(dl)
+    {
+        manifest.runner.download_dir = Some(rebased_dl.to_string_lossy().into_owned());
     }
 }
 
@@ -585,5 +631,73 @@ download-dir = "downloads"
 
         let e = parse_stream_event(r#"{"event":"error","message":"404"}"#).unwrap();
         assert_eq!(e, LocalStreamEvent::Error { message: "404".into() });
+    }
+
+    #[test]
+    fn supports_legacy_auralix_plugin_archives_and_relocated_manifests() {
+        let store_root = temp_dir("legacy-store");
+        let work = temp_dir("legacy-work");
+        let legacy_archive = work.join("local.legacy-0.7.0.auralix-plugin");
+        assert!(is_archive_path(&legacy_archive));
+
+        let legacy_manifest = br#"
+id = "local.legacy"
+name = "Plugin Heredado"
+version = "0.7.0"
+min-auralix = "0.1"
+
+[runner]
+command = "bin/plugin.exe"
+args = ["--config", "config.toml"]
+workdir = "."
+download-dir = "downloads"
+"#;
+        build_archive(
+            &legacy_archive,
+            &[
+                ("local-plugin.toml", legacy_manifest),
+                ("bin/plugin.exe", b"legacy-bin"),
+                ("config.toml", b""),
+            ],
+        );
+
+        let store = LocalStore::new(&store_root);
+        let current: semver::Version = "0.1.0".parse().unwrap();
+        let installed = store.install_from_path(&legacy_archive, &current).unwrap();
+        assert_eq!(installed.manifest.id, "local.legacy");
+        let saved = std::fs::read_to_string(installed.dir.join(LOCAL_MANIFEST_FILE)).unwrap();
+        assert!(saved.contains("min-titanyx"), "al instalar normaliza el manifiesto: {saved}");
+
+        // También debe listar una instalación migrada cuyo local-plugin.toml aún use
+        // `min-auralix` y rutas antiguas que ya no existen.
+        let migrated_dir = store_root.join("local.migrated");
+        std::fs::create_dir_all(migrated_dir.join("bin")).unwrap();
+        std::fs::write(migrated_dir.join("bin").join("plugin.exe"), b"bin").unwrap();
+        std::fs::write(
+            migrated_dir.join(LOCAL_MANIFEST_FILE),
+            r#"
+id = "local.migrated"
+name = "Plugin Migrado"
+version = "0.7.0"
+min-auralix = "^0.1"
+
+[runner]
+command = 'C:\NoExiste\Auralix\Auralix\data\local-plugins\local.migrated\bin\plugin.exe'
+workdir = 'C:\NoExiste\Auralix\Auralix\data\local-plugins\local.migrated'
+download-dir = 'C:\NoExiste\Auralix\Auralix\data\local-plugins\local.migrated\downloads'
+"#,
+        )
+        .unwrap();
+
+        let migrated = store.get("local.migrated").expect("debe cargar plugin migrado con min-auralix");
+        assert_eq!(PathBuf::from(&migrated.manifest.runner.command), normalize_existing(&migrated_dir).join("bin").join("plugin.exe"));
+        assert_eq!(PathBuf::from(migrated.manifest.runner.workdir.as_deref().unwrap()), normalize_existing(&migrated_dir));
+        assert_eq!(
+            PathBuf::from(migrated.manifest.runner.download_dir.as_deref().unwrap()),
+            normalize_existing(&migrated_dir).join("downloads")
+        );
+
+        std::fs::remove_dir_all(&store_root).ok();
+        std::fs::remove_dir_all(&work).ok();
     }
 }

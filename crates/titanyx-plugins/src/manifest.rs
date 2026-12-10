@@ -15,6 +15,8 @@ pub struct Manifest {
     #[serde(default)]
     pub description: String,
     /// Versiones de Titanyx compatibles (requisito semver, p. ej. `"0.1"`).
+    /// Acepta el nombre anterior `min-auralix` por compatibilidad con plugins ya publicados.
+    #[serde(alias = "min-auralix")]
     pub min_titanyx: semver::VersionReq,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeSpec>,

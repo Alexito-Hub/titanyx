@@ -42,7 +42,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Crear un acceso directo en el Escritorio"; GroupDescription: "Accesos directos:"
-Name: "associateplugin"; Description: "Asociar paquetes .titanyx-plugin con Titanyx (instalar con doble clic)"; GroupDescription: "Integración con Windows:"
+Name: "associateplugin"; Description: "Asociar paquetes .titanyx-plugin y .auralix-plugin con Titanyx (instalar con doble clic)"; GroupDescription: "Integración con Windows:"
 
 [Files]
 Source: "{#StageDir}\titanyx.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -56,6 +56,7 @@ Name: "{autodesktop}\Titanyx"; Filename: "{app}\titanyx.exe"; Tasks: desktopicon
 [Registry]
 ; HKA usa HKCU en instalación por usuario y HKLM en instalación para todos.
 Root: HKA; Subkey: "Software\Classes\.titanyx-plugin"; ValueType: string; ValueName: ""; ValueData: "Titanyx.PluginPackage"; Flags: uninsdeletevalue; Tasks: associateplugin
+Root: HKA; Subkey: "Software\Classes\.auralix-plugin"; ValueType: string; ValueName: ""; ValueData: "Titanyx.PluginPackage"; Flags: uninsdeletevalue; Tasks: associateplugin
 Root: HKA; Subkey: "Software\Classes\Titanyx.PluginPackage"; ValueType: string; ValueName: ""; ValueData: "Paquete de plugin de Titanyx"; Flags: uninsdeletekey; Tasks: associateplugin
 Root: HKA; Subkey: "Software\Classes\Titanyx.PluginPackage\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\titanyx.exe,0"; Tasks: associateplugin
 Root: HKA; Subkey: "Software\Classes\Titanyx.PluginPackage\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\titanyx.exe"" ""%1"""; Tasks: associateplugin

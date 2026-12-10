@@ -94,7 +94,7 @@ fn main() -> anyhow::Result<()> {
             println!("Plugin local eliminado: {id}");
             cli_plugin_action = true;
         } else {
-            // Doble clic en un `.titanyx-plugin` (asociación de Windows): instalar y abrir Plugins.
+            // Doble clic en un `.titanyx-plugin` o `.auralix-plugin` (asociación de Windows): instalar y abrir Plugins.
             let candidate = PathBuf::from(&arg);
             if candidate.is_file() && is_archive_path(&candidate) {
                 match local_store.install_from_path(&candidate, &current_version) {
@@ -612,8 +612,8 @@ impl App {
 
     pub fn install_local_plugin(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Importar paquete de plugin (.titanyx-plugin, .zip o local-plugin.toml)")
-            .add_filter("Paquete de plugin Titanyx", &["titanyx-plugin", "zip", "toml"])
+            .set_title("Importar paquete de plugin (.titanyx-plugin, .auralix-plugin, .zip o local-plugin.toml)")
+            .add_filter("Paquete de plugin Titanyx", &["titanyx-plugin", "auralix-plugin", "zip", "toml"])
             .pick_file()
         else {
             return;

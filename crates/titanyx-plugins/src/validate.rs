@@ -285,6 +285,26 @@ snes = ["#8B7CF6", "#4534B8"]
     }
 
     #[test]
+    fn accepts_legacy_min_auralix_manifest() {
+        let legacy = r##"
+id = "dev.auralix.tema-claro"
+name = "Tema claro"
+version = "1.0.0"
+authors = ["Auralix"]
+description = "Tema heredado"
+min-auralix = "0.1"
+
+[theme]
+accent = "#0F9F94"
+background = "#F2F4F8"
+surface = "#FFFFFF"
+text = "#151922"
+muted = "#5B6475"
+"##;
+        assert_eq!(issues_of(legacy), []);
+    }
+
+    #[test]
     fn unknown_fields_are_rejected() {
         let text = "id = \"a\"\nname = \"A\"\nversion = \"1.0.0\"\nmin-titanyx = \"0.1\"\nscript = \"rm -rf /\"\n";
         assert!(matches!(issues_of(text).as_slice(), [Issue::Syntax(_)]));

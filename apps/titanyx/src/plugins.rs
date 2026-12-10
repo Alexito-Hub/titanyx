@@ -169,8 +169,8 @@ impl PluginService {
         }
     }
 
-    /// Instala un paquete `.titanyx-plugin`, `.zip` o `local-plugin.toml` en
-    /// un hilo aparte para no bloquear la interfaz mientras se extrae.
+    /// Instala un paquete `.titanyx-plugin`, `.auralix-plugin`, `.zip` o
+    /// `local-plugin.toml` en un hilo aparte para no bloquear la interfaz.
     pub fn install_local_async(&self, path: PathBuf) {
         let store = self.local_store.clone();
         let shared = self.shared.clone();

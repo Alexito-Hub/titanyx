@@ -102,7 +102,7 @@ impl App {
             }
             x += width + 12.0;
         }
-        // Botón para importar un paquete comprimido (.titanyx-plugin / .zip) o local-plugin.toml.
+        // Botón para importar un paquete comprimido (.titanyx-plugin / .auralix-plugin / .zip) o local-plugin.toml.
         let install_local_rect =
             Rect::from_min_size(Pos2::new(area.right() - 56.0 - 186.0, area.top() + 104.0), Vec2::new(186.0, 40.0));
         if pill_button(ui, install_local_rect, "Importar plugin…", ButtonStyle::Quiet, egui::Id::unique("install-local-plugin")) {
@@ -134,7 +134,7 @@ impl App {
                 ui,
                 list,
                 "No hay plugins instalados",
-                "Instala plugins verificados desde Explorar o importa un paquete .titanyx-plugin / .zip con «Importar plugin…».",
+                "Instala plugins verificados desde Explorar o importa un paquete .titanyx-plugin, .auralix-plugin o .zip con «Importar plugin…».",
                 Some("Importar plugin…"),
             ) {
                 self.install_local_plugin();
