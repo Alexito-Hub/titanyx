@@ -15,10 +15,9 @@ use crate::{App, HomeFocus};
 const TILE: f32 = 196.0;
 /// Tarjeta central del escenario.
 const STAGE_CARD: f32 = 236.0;
-const SHORTCUTS: [Shortcut; 4] = [Shortcut::Library, Shortcut::Plugins, Shortcut::Settings, Shortcut::Quit];
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shortcut {
+    Update,
     Library,
     Plugins,
     Settings,
@@ -28,6 +27,7 @@ enum Shortcut {
 impl Shortcut {
     fn label(self) -> &'static str {
         match self {
+            Shortcut::Update => "Actualizar",
             Shortcut::Library => "Biblioteca",
             Shortcut::Plugins => "Plugins",
             Shortcut::Settings => "Ajustes",
@@ -55,18 +55,27 @@ pub fn system_facts(system: System) -> (&'static str, &'static str, &'static str
 impl App {
     pub fn home_screen(&mut self, ui: &mut egui::Ui, navs: &[Nav]) {
         let systems = System::ALL;
+        let shortcuts = self.visible_shortcuts();
         for nav in navs {
             match (self.home.focus, nav) {
-                (HomeFocus::Tiles, Nav::Left) => self.home.selected = self.home.selected.saturating_sub(1),
-                (HomeFocus::Tiles, Nav::Right) => self.home.selected = (self.home.selected + 1).min(systems.len() - 1),
+                (HomeFocus::Tiles, Nav::Left | Nav::PrevTab) => {
+                    self.home.selected = self.home.selected.saturating_sub(1);
+                }
+                (HomeFocus::Tiles, Nav::Right | Nav::NextTab) => {
+                    self.home.selected = (self.home.selected + 1).min(systems.len() - 1);
+                }
                 (HomeFocus::Tiles, Nav::Up) => self.home.focus = HomeFocus::Shortcut(0),
                 (HomeFocus::Tiles, Nav::Confirm) => return self.open_system(systems[self.home.selected]),
                 (HomeFocus::Shortcut(i), Nav::Left) => self.home.focus = HomeFocus::Shortcut(i.saturating_sub(1)),
                 (HomeFocus::Shortcut(i), Nav::Right) => {
-                    self.home.focus = HomeFocus::Shortcut((i + 1).min(SHORTCUTS.len() - 1));
+                    self.home.focus = HomeFocus::Shortcut((i + 1).min(shortcuts.len().saturating_sub(1)));
                 }
                 (HomeFocus::Shortcut(_), Nav::Down | Nav::Back) => self.home.focus = HomeFocus::Tiles,
-                (HomeFocus::Shortcut(i), Nav::Confirm) => self.run_shortcut(SHORTCUTS[i]),
+                (HomeFocus::Shortcut(i), Nav::Confirm) => {
+                    if let Some(&sc) = shortcuts.get(i) {
+                        self.run_shortcut(sc);
+                    }
+                }
                 _ => {}
             }
         }
@@ -267,8 +276,21 @@ impl App {
         });
     }
 
+    fn visible_shortcuts(&self) -> Vec<Shortcut> {
+        let mut out = Vec::with_capacity(5);
+        if matches!(self.updater.state(), crate::updater::UpdateState::Available(_)) {
+            out.push(Shortcut::Update);
+        }
+        out.extend_from_slice(&[Shortcut::Library, Shortcut::Plugins, Shortcut::Settings, Shortcut::Quit]);
+        out
+    }
+
     fn run_shortcut(&mut self, shortcut: Shortcut) {
         match shortcut {
+            Shortcut::Update => {
+                self.updater.start_download_and_install();
+                self.status = "Descargando actualización de Titanyx…".to_owned();
+            }
             Shortcut::Library => self.open_library(),
             Shortcut::Plugins => {
                 self.plugins_view = Default::default();
@@ -359,8 +381,10 @@ impl App {
         let painter = ui.painter().clone();
         let size = 46.0;
         let gap = 14.0;
-        for (i, shortcut) in SHORTCUTS.into_iter().enumerate() {
-            let from_right = (SHORTCUTS.len() - 1 - i) as f32;
+        let shortcuts = self.visible_shortcuts();
+        let total = shortcuts.len();
+        for (i, shortcut) in shortcuts.into_iter().enumerate() {
+            let from_right = (total - 1 - i) as f32;
             let center = Pos2::new(area.right() - 64.0 - from_right * (size + gap), area.top() + 40.0);
             let rect = Rect::from_center_size(center, Vec2::splat(size));
             let response = ui.interact(rect, egui::Id::unique(("shortcut", i)), Sense::click());
@@ -370,11 +394,27 @@ impl App {
                 theme::selection_glow(&painter, rect, size / 2.0, 1.0, time);
             }
             painter.circle_filled(center, size / 2.0, theme::lerp_color(Color32::from_black_alpha(90), theme::surface_hi(), t));
-            painter.circle_stroke(center, size / 2.0, Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.12)));
+            painter.circle_stroke(
+                center,
+                size / 2.0,
+                Stroke::new(
+                    if shortcut == Shortcut::Update { 1.4 } else { 1.0 },
+                    if shortcut == Shortcut::Update {
+                        theme::accent().gamma_multiply(0.75)
+                    } else {
+                        Color32::WHITE.gamma_multiply(0.12)
+                    },
+                ),
+            );
             if focused {
                 theme::selection_ring(&painter, rect, size / 2.0, 1.0, time);
             }
-            draw_shortcut_icon(&painter, shortcut, center, theme::lerp_color(theme::muted(), theme::text(), t));
+            let icon_col = if shortcut == Shortcut::Update {
+                theme::accent()
+            } else {
+                theme::lerp_color(theme::muted(), theme::text(), t)
+            };
+            draw_shortcut_icon(&painter, shortcut, center, icon_col);
             if t > 0.05 {
                 painter.text(
                     center + Vec2::new(0.0, size / 2.0 + 12.0),
@@ -403,6 +443,13 @@ fn animated_color(ctx: &egui::Context, key: &str, target: Color32) -> Color32 {
 fn draw_shortcut_icon(painter: &egui::Painter, shortcut: Shortcut, center: Pos2, color: egui::Color32) {
     let stroke = Stroke::new(2.2, color);
     match shortcut {
+        Shortcut::Update => {
+            // Flecha hacia abajo dentro de un círculo parcial (actualización disponible).
+            painter.line_segment([center + Vec2::new(0.0, -9.0), center + Vec2::new(0.0, 5.0)], stroke);
+            painter.line_segment([center + Vec2::new(-5.0, 0.0), center + Vec2::new(0.0, 5.5)], stroke);
+            painter.line_segment([center + Vec2::new(5.0, 0.0), center + Vec2::new(0.0, 5.5)], stroke);
+            painter.line_segment([center + Vec2::new(-7.0, 9.0), center + Vec2::new(7.0, 9.0)], stroke);
+        }
         Shortcut::Library => {
             // Carpeta.
             let body = Rect::from_center_size(center + Vec2::new(0.0, 2.0), Vec2::new(26.0, 18.0));

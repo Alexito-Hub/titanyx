@@ -35,6 +35,9 @@ WizardStyle=modern
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\titanyx.exe
 SetupIconFile=..\assets\brand\generated\titanyx.ico
+CloseApplications=yes
+CloseApplicationsFilter=titanyx.exe
+RestartApplications=yes
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
@@ -63,3 +66,4 @@ Root: HKA; Subkey: "Software\Classes\Titanyx.PluginPackage\shell\open\command"; 
 
 [Run]
 Filename: "{app}\titanyx.exe"; Description: "Abrir Titanyx al finalizar"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\titanyx.exe"; Flags: nowait skipifnotsilent

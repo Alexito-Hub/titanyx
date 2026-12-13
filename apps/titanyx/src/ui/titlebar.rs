@@ -35,10 +35,16 @@ pub enum TitlebarAction {
     QuickLoad,
     ToggleSettingsDrawer,
     ToggleFullscreen,
+    TriggerUpdate,
     CloseApp,
 }
 
-pub fn show(ui: &mut egui::Ui, playing: Option<PlayingTitlebar<'_>>, show_settings_btn: bool) -> TitlebarAction {
+pub fn show(
+    ui: &mut egui::Ui,
+    playing: Option<PlayingTitlebar<'_>>,
+    show_settings_btn: bool,
+    update_pill: Option<(&str, bool)>,
+) -> TitlebarAction {
     let mut action = TitlebarAction::None;
 
     egui::Panel::top("titlebar")
@@ -179,13 +185,26 @@ pub fn show(ui: &mut egui::Ui, playing: Option<PlayingTitlebar<'_>>, show_settin
                 let to_next_minute = 60 - u64::from(chrono::Timelike::second(&now));
                 ctx.request_repaint_after(std::time::Duration::from_secs(to_next_minute.max(1)));
 
+                let mut right_edge = controls_left - 10.0;
                 if show_settings_btn {
                     let cfg_rect = Rect::from_min_size(
-                        Pos2::new(controls_left - 10.0 - 94.0, rect.center().y - 16.0),
+                        Pos2::new(right_edge - 94.0, rect.center().y - 16.0),
                         Vec2::new(94.0, 32.0),
                     );
                     if bar_pill(ui, &painter, cfg_rect, "Ajustes", false, false, egui::Id::unique("tb-open-settings")) {
                         action = TitlebarAction::OpenSettings;
+                    }
+                    right_edge = cfg_rect.left() - 8.0;
+                }
+                if let Some((label, highlight)) = update_pill {
+                    let w = (painter.layout_no_wrap(label.to_owned(), font(12.5), theme::text()).size().x + 24.0)
+                        .clamp(112.0, 220.0);
+                    let upd_rect = Rect::from_min_size(
+                        Pos2::new(right_edge - w, rect.center().y - 16.0),
+                        Vec2::new(w, 32.0),
+                    );
+                    if bar_pill(ui, &painter, upd_rect, label, highlight, false, egui::Id::unique("tb-update-app")) {
+                        action = TitlebarAction::TriggerUpdate;
                     }
                 }
             }

@@ -158,13 +158,6 @@ async fn scrape_one(
         }
     }
 
-    // 3. Respaldo ligero para títulos recientes (p. ej. PS3/PS4 o variantes sin entrada en libretro-thumbnails).
-    if let Some(icon_url) = fetch_fallback_cover_url(client, limiter, &job.title).await
-        && matches!(download_to(client, &icon_url, &target).await, Ok(true))
-    {
-        return ScrapeOutcome::Found { game_id, boxart: target };
-    }
-
     ScrapeOutcome::NotFound { game_id }
 }
 
@@ -204,44 +197,6 @@ async fn get_or_fetch_tree(
     let mut guard = cache.lock().await;
     guard.insert(system_db_name.to_owned(), fetched.clone());
     fetched
-}
-
-#[derive(Deserialize)]
-struct SearchCoverItem {
-    #[serde(default)]
-    title: String,
-    #[serde(default)]
-    icon: String,
-}
-
-async fn fetch_fallback_cover_url(
-    client: &reqwest::Client,
-    limiter: &DefaultDirectRateLimiter,
-    title: &str,
-) -> Option<String> {
-    let clean = providers::strip_tags(title);
-    if clean.len() < 2 {
-        return None;
-    }
-    limiter.until_ready().await;
-    let url = format!(
-        "https://romsfun.com/api/search?s={}",
-        providers::encode_path_segment(&clean)
-    );
-    let resp = client.get(&url).header("Accept", "application/json").send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let items: Vec<SearchCoverItem> = resp.json().await.ok()?;
-    let target_norm = providers::normalize_words(&clean);
-    let best = items
-        .into_iter()
-        .filter(|it| it.icon.starts_with("http"))
-        .find(|it| {
-            let cand = providers::normalize_words(&providers::strip_tags(&it.title));
-            cand == target_norm || cand.starts_with(&target_norm) || target_norm.starts_with(&cand)
-        })?;
-    Some(best.icon)
 }
 
 /// Descarga en streaming a un fichero temporal y lo renombra al terminar.

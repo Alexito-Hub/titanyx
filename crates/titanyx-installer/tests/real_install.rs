@@ -10,7 +10,7 @@ use titanyx_installer::{InstallDirs, Package, Progress, http_client, install};
 #[ignore = "descarga de internet"]
 async fn installs_core_and_pcsx2() {
     let root = std::env::temp_dir().join(format!("titanyx-real-install-{}", std::process::id()));
-    let dirs = InstallDirs { cores: root.join("cores"), emulators: root.join("emulators") };
+    let dirs = InstallDirs { cores: root.join("cores"), emulators: root.join("emulators"), system: root.join("system") };
     let client = http_client().unwrap();
 
     for package in [Package::LibretroCore("pcsx_rearmed"), Package::Pcsx2] {

@@ -20,10 +20,14 @@ pub enum Nav {
     Back,
     /// Acción secundaria (p. ej. «Quitar»): Y/△ en el mando, Supr en el teclado.
     Secondary,
+    /// Pestaña o filtro anterior (LB / L1 / RePág).
+    PrevTab,
+    /// Pestaña o filtro siguiente (RB / R1 / AvPág).
+    NextTab,
 }
 
 /// Umbral del stick para contar como dirección.
-const STICK_THRESHOLD: i16 = 20_000;
+const STICK_THRESHOLD: i16 = 18_000;
 /// Repetición al mantener una dirección.
 const REPEAT_DELAY: Duration = Duration::from_millis(380);
 const REPEAT_EVERY: Duration = Duration::from_millis(110);
@@ -55,6 +59,12 @@ pub fn keyboard(ctx: &egui::Context) -> Vec<Nav> {
         }
         if pressed(egui::Key::Delete) {
             out.push(Nav::Secondary);
+        }
+        if pressed(egui::Key::PageUp) {
+            out.push(Nav::PrevTab);
+        }
+        if pressed(egui::Key::PageDown) {
+            out.push(Nav::NextTab);
         }
         out
     })
@@ -144,6 +154,8 @@ impl GamepadNav {
                         Button::DPadRight => Some(Nav::Right),
                         Button::DPadUp => Some(Nav::Up),
                         Button::DPadDown => Some(Nav::Down),
+                        Button::LeftShoulder => Some(Nav::PrevTab),
+                        Button::RightShoulder => Some(Nav::NextTab),
                         _ => None,
                     };
                     if let Some(nav) = nav {

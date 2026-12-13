@@ -70,6 +70,8 @@ struct VaultDirs {
     games: PathBuf,
     system: PathBuf,
     pcsx2_bios: PathBuf,
+    rpcs3_dir: PathBuf,
+    shadps4_dir: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +86,8 @@ impl VaultHandle {
         root: PathBuf,
         system_dir: PathBuf,
         pcsx2_bios_dir: PathBuf,
+        rpcs3_dir: PathBuf,
+        shadps4_dir: PathBuf,
         ctx: egui::Context,
     ) -> anyhow::Result<Self> {
         fs::create_dir_all(&root)?;
@@ -94,6 +98,8 @@ impl VaultHandle {
             games: root.clone(),
             system: system_dir,
             pcsx2_bios: pcsx2_bios_dir,
+            rpcs3_dir,
+            shadps4_dir,
         };
         let worker_shared = Arc::clone(&shared);
         std::thread::Builder::new()
@@ -206,6 +212,7 @@ fn worker_loop(dirs: &VaultDirs, rx: &Receiver<Task>, shared: &Arc<Mutex<Shared>
                     Ok(n) => imported += n,
                     Err(e) => errors.push(format!("{name}: {e}")),
                 }
+                let _ = cleanup_orphan_bin_duplicates(root);
             }
             Task::MigrateLegacy { dirs: legacy_dirs } => {
                 for dir in legacy_dirs {
@@ -216,8 +223,10 @@ fn worker_loop(dirs: &VaultDirs, rx: &Receiver<Task>, shared: &Arc<Mutex<Shared>
                         imported += n;
                     }
                 }
+                let _ = cleanup_orphan_bin_duplicates(root);
             }
             Task::RepairPs1Sbi => {
+                let cleaned = cleanup_orphan_bin_duplicates(root);
                 let ps1_dir = root.join(System::Ps1.id());
                 if ps1_dir.is_dir() {
                     let fixed = repair_ps1_sbi_in_dir(&ps1_dir, &mut sbi_index);
@@ -225,7 +234,12 @@ fn worker_loop(dirs: &VaultDirs, rx: &Receiver<Task>, shared: &Arc<Mutex<Shared>
                         tracing::info!(fixed, "archivos .sbi LibCrypt completados en la biblioteca PS1");
                     }
                 }
-                continue;
+                if cleaned > 0 {
+                    tracing::info!(cleaned, "pistas .bin huérfanas duplicadas eliminadas de la bóveda");
+                    notices.push("Biblioteca limpiada: duplicado huérfano eliminado".to_owned());
+                } else {
+                    continue;
+                }
             }
         }
 
@@ -272,6 +286,24 @@ fn import_single_path(
     }
 
     if src.is_dir() {
+        // Parche/actualización de PS4 (`sce_sys/param.sfo` con `CATEGORY == "gp"`).
+        let ps4_sfo = src.join("sce_sys").join("param.sfo");
+        if ps4_sfo.is_file()
+            && titanyx_launcher::detect::sfo_field(&ps4_sfo, "CATEGORY").as_deref() == Some("gp")
+        {
+            let title_id = titanyx_launcher::detect::sfo_field(&ps4_sfo, "TITLE_ID")
+                .unwrap_or_else(|| sanitize_name(&dir_or_stem(src)));
+            let dest = vault_root.join(System::Ps4.id()).join(format!("{title_id}-patch"));
+            if dest.exists() {
+                let _ = fs::remove_dir_all(&dest);
+            }
+            copy_dir_all(src, &dest).map_err(|e| e.to_string())?;
+            if move_source {
+                let _ = fs::remove_dir_all(src);
+            }
+            notices.push(format!("Parche de PS4 ({title_id}) instalado"));
+            return Ok(0);
+        }
         if let Some(det) = SystemDetector.classify_dir(src) {
             let folder_name = sanitize_name(&dir_or_stem(src));
             let dest = unique_dest(&vault_root.join(&det.system), &folder_name, true);
@@ -280,6 +312,22 @@ fn import_single_path(
                 let _ = fs::remove_dir_all(src);
             }
             return Ok(1);
+        }
+        // Carpeta con módulos LLE `.sprx` de PS4 sin juegos dentro.
+        let candidates = collect_importable_candidates(src);
+        let only_sprx = !candidates.is_empty()
+            && candidates.iter().all(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("sprx"))
+            });
+        if only_sprx {
+            let n = titanyx_launcher::shadps4::install_sys_modules(&dirs.shadps4_dir, &[src.to_path_buf()])?;
+            if move_source {
+                let _ = fs::remove_dir_all(src);
+            }
+            notices.push(format!("{n} módulos PS4 (.sprx) instalados en shadPS4"));
+            return Ok(0);
         }
         return import_directory_copy(dirs, src, hint, sbi_index, notices, |_, _, _| {});
     }
@@ -323,6 +371,17 @@ fn import_single_path(
 
     let raw_fname = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "rom.bin".into());
     let clean_name = sanitize_name(&raw_fname);
+    // Si es un `.bin` suelto y ya existe el paquete completo `<nombre>/<nombre>.cue` en la bóveda,
+    // no crear una segunda copia huérfana junto a la carpeta del disco.
+    if ext == "bin" {
+        let stem = sanitize_name(&dir_or_stem(src));
+        if existing_cue_bundle_dir(&sys_dir.join(&stem)).is_some() {
+            if move_source {
+                let _ = fs::remove_file(src);
+            }
+            return Ok(1);
+        }
+    }
     // Cargar dos veces el mismo juego no crea «Juego (2).sfc»: si ya está guardado, no se copia.
     if same_size(src, &sys_dir.join(&clean_name)) {
         if move_source {
@@ -387,7 +446,23 @@ fn import_cue_bundle(
         .unwrap_or_else(|| System::Ps1.id().to_owned());
 
     let stem = sanitize_name(&dir_or_stem(cue_path));
-    let bundle_dir = unique_dest(&vault_root.join(&sys_id), &stem, true);
+    let sys_dir = vault_root.join(&sys_id);
+    let existing_bundle = sys_dir.join(&stem);
+    if existing_cue_bundle_dir(&existing_bundle).is_some() {
+        // El juego `.cue` ya existe en la bóveda: no crear `<nombre> (2)`.
+        if move_source {
+            for track in &tracks {
+                let _ = fs::remove_file(track);
+            }
+            for sidecar in disc_sidecars(cue_path, &tracks) {
+                let _ = fs::remove_file(sidecar);
+            }
+            let _ = fs::remove_file(cue_path);
+            let _ = fs::remove_dir(parent);
+        }
+        return Ok(1);
+    }
+    let bundle_dir = unique_dest(&sys_dir, &stem, true);
     fs::create_dir_all(&bundle_dir).map_err(|e| e.to_string())?;
 
     let cue_name = cue_path.file_name().ok_or("nombre .cue inválido")?;
@@ -493,6 +568,13 @@ fn import_archive(
         if detected_games.len() == 1 && (!detected_games[0].consumes.is_empty() || all_files > 1) {
             let sys_dir = vault_root.join(&detected_games[0].system);
             fs::create_dir_all(&sys_dir).map_err(|e| e.to_string())?;
+            let preferred = sys_dir.join(&stem);
+            if existing_cue_bundle_dir(&preferred).is_some() {
+                if move_source {
+                    let _ = fs::remove_file(archive_path);
+                }
+                return Ok(1);
+            }
             let dest_bundle = unique_dest(&sys_dir, &stem, true);
             move_dir(&extract_dir, &dest_bundle).map_err(|e| e.to_string())?;
             if detected_games[0].system == System::Ps1.id() {
@@ -626,6 +708,11 @@ fn migrate_legacy_dir(
     let candidates = collect_importable_candidates(dir);
     let mut moved = 0usize;
     for item in candidates {
+        // Nunca mover archivos que otro proceso (p. ej. el plugin descargando/extrayendo)
+        // todavía tiene abiertos en escritura.
+        if candidate_is_busy(&item) {
+            continue;
+        }
         let hint = infer_system_from_ancestors(&item);
         if let Ok(n) = import_single_path(dirs, &item, hint, true, sbi_index, notices) {
             moved += n;
@@ -649,6 +736,11 @@ fn collect_importable_candidates(root: &Path) -> Vec<PathBuf> {
             continue;
         }
         if entry.file_type().is_dir() {
+            // Saltar carpetas temporales ocultas (`.extracting-*`, `.repack-*`, `.staging-*`).
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                walker.skip_current_dir();
+                continue;
+            }
             if SystemDetector.classify_dir(path).is_some() {
                 items.push(path.to_path_buf());
                 walker.skip_current_dir();
@@ -677,7 +769,11 @@ fn collect_importable_candidates(root: &Path) -> Vec<PathBuf> {
             items.push(path.to_path_buf());
             continue;
         }
-        if ext == "zip" || ext == "7z" || SystemDetector.classify_file(path).is_some() {
+        if ext == "zip"
+            || ext == "7z"
+            || matches!(ext.as_str(), "pkg" | "rap" | "pup" | "sprx")
+            || SystemDetector.classify_file(path).is_some()
+        {
             items.push(path.to_path_buf());
         }
     }
@@ -695,6 +791,10 @@ fn find_games_in_dir(root: &Path) -> Vec<Detected> {
     while let Some(Ok(entry)) = walker.next() {
         let path = entry.path();
         if entry.file_type().is_dir() {
+            if path != root && entry.file_name().to_string_lossy().starts_with('.') {
+                walker.skip_current_dir();
+                continue;
+            }
             if let Some(det) = SystemDetector.classify_dir(path) {
                 out.push(det);
                 walker.skip_current_dir();
@@ -744,10 +844,29 @@ fn infer_system_from_ancestors(path: &Path) -> Option<System> {
 }
 
 /// Elimina los archivos en disco de un juego cuando el usuario lo borra explícitamente desde Titanyx.
+#[cfg(test)]
 pub fn delete_game_on_disk(vault_root: &Path, entry: &GameEntry) -> Result<(), String> {
+    delete_game_on_disk_in(vault_root, None, entry)
+}
+
+pub fn delete_game_on_disk_in(
+    vault_root: &Path,
+    rpcs3_hdd: Option<&Path>,
+    entry: &GameEntry,
+) -> Result<(), String> {
     let launch = Path::new(&entry.path);
-    // Nunca se borra nada fuera de la bóveda: un juego externo solo sale del catálogo.
-    if launch.exists() && is_inside(launch, vault_root) {
+    if let Some(hdd) = rpcs3_hdd
+        && launch.exists()
+        && is_inside(launch, hdd)
+        && let Ok(rel) = launch.strip_prefix(hdd)
+        && let Some(title_dir) = rel.components().next()
+    {
+        let pkg_dir = hdd.join(title_dir);
+        if pkg_dir.is_dir() {
+            fs::remove_dir_all(&pkg_dir).map_err(|e| e.to_string())?;
+        }
+    } else if launch.exists() && is_inside(launch, vault_root) {
+        // Nunca se borra nada fuera de la bóveda ni de dev_hdd0/game: un juego externo solo sale del catálogo.
         let ext = launch
             .extension()
             .and_then(|e| e.to_str())
@@ -881,6 +1000,94 @@ fn same_size(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Comprueba si `dir` ya contiene un disco `.cue` válido con todas sus pistas `.bin` presentes.
+fn existing_cue_bundle_dir(dir: &Path) -> Option<PathBuf> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("cue"))
+            && let Ok(text) = fs::read_to_string(&path)
+        {
+            let tracks = parse_cue_tracks(&text, dir);
+            if !tracks.is_empty() && tracks.iter().all(|t| t.is_file()) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Comprueba si otro proceso mantiene el archivo abierto (p. ej. una descarga o extracción en curso).
+fn is_file_busy(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // `share_mode(0)` pide acceso exclusivo sin truncar: falla con ERROR_SHARING_VIOLATION
+        // si cualquier otro proceso tiene el archivo abierto.
+        fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path).is_err()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn candidate_is_busy(path: &Path) -> bool {
+    if path.is_dir() {
+        return false;
+    }
+    if is_file_busy(path) {
+        return true;
+    }
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("cue"))
+        && let Ok(text) = fs::read_to_string(path)
+        && let Some(parent) = path.parent()
+    {
+        return parse_cue_tracks(&text, parent).iter().any(|t| t.is_file() && is_file_busy(t));
+    }
+    false
+}
+
+/// Elimina pistas `.bin` huérfanas sueltas en `data/games/<ps1|ps2>/<nombre>.bin` cuando ya
+/// existe el paquete completo `data/games/<ps1|ps2>/<nombre>/<nombre>.cue` (con todas sus pistas)
+/// y el `.bin` huérfano no está siendo usado por ningún proceso.
+pub fn cleanup_orphan_bin_duplicates(vault_root: &Path) -> usize {
+    let mut removed = 0usize;
+    for sys in [System::Ps1.id(), System::Ps2.id()] {
+        let sys_dir = vault_root.join(sys);
+        let Ok(entries) = fs::read_dir(&sys_dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("bin")) {
+                continue;
+            }
+            let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            let bundle_dir = sys_dir.join(&stem);
+            let Some(cue) = existing_cue_bundle_dir(&bundle_dir) else {
+                continue;
+            };
+            let Ok(cue_text) = fs::read_to_string(&cue) else { continue };
+            let tracks = parse_cue_tracks(&cue_text, &bundle_dir);
+            let orphan_size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let max_track = tracks.iter().filter_map(|t| fs::metadata(t).ok().map(|m| m.len())).max().unwrap_or(0);
+            if orphan_size <= max_track && !is_file_busy(&path) && fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 fn is_inside(path: &Path, root: &Path) -> bool {
     match (fs::canonicalize(path), fs::canonicalize(root)) {
         (Ok(p), Ok(r)) => p.starts_with(&r),
@@ -950,6 +1157,21 @@ fn sort_cue_first(path: &Path) -> (bool, std::ffi::OsString) {
 
 // --- Detección e instalación automática de BIOS (PS2 / PS1 / GBA / Neo Geo) ---
 
+fn find_rpcs3_exe(rpcs3_dir: &Path) -> Option<PathBuf> {
+    let direct = rpcs3_dir.join("rpcs3.exe");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let entries = fs::read_dir(rpcs3_dir).ok()?;
+    for entry in entries.flatten() {
+        let candidate = entry.path().join("rpcs3.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn try_install_bios(
     src: &Path,
     hint: Option<System>,
@@ -957,29 +1179,109 @@ fn try_install_bios(
     dirs: &VaultDirs,
 ) -> Option<Result<String, String>> {
     let fname = src.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let stem = src
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
     let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let size = fs::metadata(src).ok()?.len();
 
-    // 1. Neo Geo BIOS (`neogeo.zip` / `neogeo.7z`) -> `data/system/fbneo/neogeo.zip` y `data/system/neogeo.zip`.
-    if fname == "neogeo.zip" || fname == "neogeo.7z" {
+    // 1. BIOS de Arcade (`neogeo`, `pgm`, `qsound`, `naomi`, `stvbios`, …) -> FBNeo, MAME y Arcade.
+    if (ext == "zip" || ext == "7z") && titanyx_launcher::detect::is_arcade_bios_stem(&stem) {
         let res = (|| -> Result<String, String> {
+            let zip_name = format!("{stem}.zip");
             let fbneo_dir = dirs.system.join("fbneo");
+            let mame_dir = dirs.system.join("mame");
+            let arcade_dir = dirs.games.join(System::Arcade.id());
             fs::create_dir_all(&fbneo_dir).map_err(|e| e.to_string())?;
-            let target_fbneo = fbneo_dir.join("neogeo.zip");
-            let target_sys = dirs.system.join("neogeo.zip");
+            fs::create_dir_all(&mame_dir).map_err(|e| e.to_string())?;
+            fs::create_dir_all(&arcade_dir).map_err(|e| e.to_string())?;
+
+            let target_fbneo = fbneo_dir.join(&zip_name);
+            let target_mame = mame_dir.join(&zip_name);
+            let target_sys = dirs.system.join(&zip_name);
+            let target_arcade = arcade_dir.join(&zip_name);
             if ext == "zip" {
                 copy_streaming(src, &target_fbneo).map_err(|e| e.to_string())?;
+                copy_streaming(src, &target_mame).map_err(|e| e.to_string())?;
                 copy_streaming(src, &target_sys).map_err(|e| e.to_string())?;
+                copy_streaming(src, &target_arcade).map_err(|e| e.to_string())?;
             } else {
-                // Reempaquetar `.7z` a `.zip` sin compresión extra para máxima compatibilidad en FBNeo.
+                // Reempaquetar `.7z` a `.zip` sin compresión extra para máxima compatibilidad en FBNeo y MAME.
                 repack_7z_to_stored_zip(src, &target_fbneo)?;
+                copy_streaming(&target_fbneo, &target_mame).map_err(|e| e.to_string())?;
                 copy_streaming(&target_fbneo, &target_sys).map_err(|e| e.to_string())?;
+                copy_streaming(&target_fbneo, &target_arcade).map_err(|e| e.to_string())?;
             }
             if move_source {
                 let _ = fs::remove_file(src);
             }
-            Ok("BIOS Neo Geo instalada para Arcade".to_owned())
+            Ok(format!("BIOS de Arcade ({zip_name}) instalada para FBNeo y MAME"))
         })();
+        return Some(res);
+    }
+
+    // 1b. Licencias `.rap` de PS3 -> `rpcs3/dev_hdd0/home/00000001/exdata/`.
+    if ext == "rap" {
+        let res = titanyx_launcher::rpcs3::install_rap(&dirs.rpcs3_dir, src).map(|name| {
+            if move_source {
+                let _ = fs::remove_file(src);
+            }
+            format!("Licencia PS3 ({name}) instalada en RPCS3")
+        });
+        return Some(res);
+    }
+
+    // 1c. Firmware oficial `.pup` de PS3 (`PS3UPDAT.PUP`).
+    if ext == "pup" {
+        let res = (|| -> Result<String, String> {
+            let exe = find_rpcs3_exe(&dirs.rpcs3_dir).ok_or_else(|| {
+                "Abre PlayStation 3 primero para descargar RPCS3 antes de instalar el firmware".to_owned()
+            })?;
+            titanyx_launcher::rpcs3::install_firmware_file(&exe, src)?;
+            if move_source {
+                let _ = fs::remove_file(src);
+            }
+            Ok("Firmware de PS3 instalado y listo en RPCS3".to_owned())
+        })();
+        return Some(res);
+    }
+
+    // 1d. Paquetes `.pkg`: distinguir PS4 (`\x7FCNT`) frente a PS3 (`\x7FPKG`).
+    if ext == "pkg" {
+        let res = (|| -> Result<String, String> {
+            let mut magic = [0u8; 4];
+            let mut f = File::open(src).map_err(|e| format!("no se pudo leer el paquete .pkg: {e}"))?;
+            f.read_exact(&mut magic)
+                .map_err(|_| "archivo .pkg inválido o demasiado pequeño".to_owned())?;
+            drop(f);
+            if &magic == b"\x7FCNT" {
+                return Err("shadPS4 no instala archivos .pkg cifrados directamente; carga la carpeta ya extraída del juego de PS4 (eboot.bin + sce_sys/param.sfo).".to_owned());
+            }
+            if &magic != b"\x7FPKG" {
+                return Err("archivo .pkg no reconocido (solo se admiten paquetes PS3 válidos)".to_owned());
+            }
+            let exe = find_rpcs3_exe(&dirs.rpcs3_dir).ok_or_else(|| {
+                "Abre PlayStation 3 primero para descargar RPCS3 antes de instalar paquetes .pkg".to_owned()
+            })?;
+            titanyx_launcher::rpcs3::install_pkg(&exe, src)?;
+            if move_source {
+                let _ = fs::remove_file(src);
+            }
+            Ok("Paquete PS3 (.pkg) instalado en la biblioteca".to_owned())
+        })();
+        return Some(res);
+    }
+
+    // 1e. Módulos LLE `.sprx` de PS4 -> `shadps4/user/sys_modules/`.
+    if ext == "sprx" {
+        let res = titanyx_launcher::shadps4::install_sys_modules(&dirs.shadps4_dir, &[src.to_path_buf()])
+            .map(|n| {
+                if move_source {
+                    let _ = fs::remove_file(src);
+                }
+                format!("{n} módulo PS4 (.sprx) instalado en shadPS4")
+            });
         return Some(res);
     }
 
@@ -1352,6 +1654,8 @@ mod tests {
             games: vault.clone(),
             system: tmp.join("system"),
             pcsx2_bios: tmp.join("pcsx2-bios"),
+            rpcs3_dir: tmp.join("rpcs3"),
+            shadps4_dir: tmp.join("shadps4"),
         };
         import_single_path(&dirs, &source.join("Juego (Europe).cue"), Some(System::Ps1), false, &mut sbi_idx, &mut notices).unwrap();
         let bundle = fs::read_dir(vault.join("ps1")).unwrap().flatten().next().unwrap().path();
@@ -1397,6 +1701,8 @@ mod tests {
             games: vault.clone(),
             system: tmp.join("system"),
             pcsx2_bios: tmp.join("pcsx2-bios"),
+            rpcs3_dir: tmp.join("rpcs3"),
+            shadps4_dir: tmp.join("shadps4"),
         };
         let n = import_single_path(&dirs, &src_rom, None, false, &mut sbi_idx, &mut notices).unwrap();
         assert_eq!(n, 1);
@@ -1416,6 +1722,8 @@ mod tests {
             size: 1024,
             crc32: None,
             boxart: None,
+            serial: None,
+            preferred_core: None,
         };
         delete_game_on_disk(&vault, &entry).unwrap();
         assert!(!vault_copy.exists(), "eliminar desde Titanyx borra el juego");
@@ -1431,6 +1739,118 @@ mod tests {
         let outside = GameEntry { path: src_rom.to_string_lossy().into_owned(), ..entry };
         delete_game_on_disk(&vault, &outside).unwrap();
         assert!(src_rom.exists(), "no se tocan archivos fuera de Titanyx");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn skips_hidden_extracting_dirs_dedups_cue_bundles_and_cleans_orphan_bins() {
+        let tmp = std::env::temp_dir().join(format!("titanyx-vault-dedup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let downloads = tmp.join("downloads");
+        let vault = tmp.join("vault");
+        let hidden = downloads.join("ps1").join(".extracting-123-CTR");
+        let source = downloads.join("ps1").join("CTR (USA)");
+        fs::create_dir_all(&hidden).unwrap();
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&vault).unwrap();
+
+        // Carpeta temporal `.extracting-*` debe ignorarse por completo.
+        fs::write(hidden.join("CTR (USA).bin"), vec![0u8; 4096]).unwrap();
+        fs::write(source.join("CTR (USA).cue"), "FILE \"CTR (USA).bin\" BINARY\n  TRACK 01 MODE2/2352\n").unwrap();
+        fs::write(source.join("CTR (USA).bin"), vec![0u8; 8192]).unwrap();
+
+        let candidates = collect_importable_candidates(&downloads);
+        assert_eq!(candidates.len(), 1, "solo debe ver el .cue visible, nunca .extracting-*");
+        assert!(candidates[0].ends_with("CTR (USA).cue"));
+
+        let mut sbi_idx = Some(Vec::new());
+        let mut notices = Vec::new();
+        let dirs = VaultDirs {
+            games: vault.clone(),
+            system: tmp.join("system"),
+            pcsx2_bios: tmp.join("pcsx2-bios"),
+            rpcs3_dir: tmp.join("rpcs3"),
+            shadps4_dir: tmp.join("shadps4"),
+        };
+        import_single_path(&dirs, &source.join("CTR (USA).cue"), Some(System::Ps1), false, &mut sbi_idx, &mut notices).unwrap();
+        // Reimportar el mismo `.cue` no debe crear `CTR (USA) (2)`.
+        import_single_path(&dirs, &source.join("CTR (USA).cue"), Some(System::Ps1), false, &mut sbi_idx, &mut notices).unwrap();
+        let ps1_entries: Vec<_> = fs::read_dir(vault.join("ps1")).unwrap().flatten().collect();
+        assert_eq!(ps1_entries.len(), 1, "no debe crear carpeta duplicada (2)");
+
+        // Un `.bin` huérfano suelto junto a la carpeta completa `CTR (USA)/` se limpia automáticamente.
+        let orphan = vault.join("ps1").join("CTR (USA).bin");
+        fs::write(&orphan, vec![0u8; 2048]).unwrap();
+        assert_eq!(cleanup_orphan_bin_duplicates(&vault), 1);
+        assert!(!orphan.exists());
+        assert!(vault.join("ps1").join("CTR (USA)").join("CTR (USA).cue").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn installs_arcade_bios_archives_to_fbneo_mame_and_arcade() {
+        let tmp = std::env::temp_dir().join(format!("titanyx-vault-arcadebios-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let src_zip = tmp.join("pgm.zip");
+        {
+            let f = File::create(&src_zip).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("pgm_t01s.rom", opts).unwrap();
+            zw.write_all(b"PGM_BIOS").unwrap();
+            zw.finish().unwrap();
+        }
+        let dirs = VaultDirs {
+            games: tmp.join("vault"),
+            system: tmp.join("system"),
+            pcsx2_bios: tmp.join("pcsx2-bios"),
+            rpcs3_dir: tmp.join("rpcs3"),
+            shadps4_dir: tmp.join("shadps4"),
+        };
+        let mut sbi_idx = Some(Vec::new());
+        let mut notices = Vec::new();
+        let imported = import_single_path(&dirs, &src_zip, Some(System::Arcade), false, &mut sbi_idx, &mut notices).unwrap();
+        assert_eq!(imported, 0);
+        assert!(dirs.system.join("fbneo").join("pgm.zip").is_file());
+        assert!(dirs.system.join("mame").join("pgm.zip").is_file());
+        assert!(dirs.games.join("arcade").join("pgm.zip").is_file());
+        assert!(!notices.is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rejects_encrypted_ps4_pkg_and_installs_ps3_rap() {
+        let tmp = std::env::temp_dir().join(format!("titanyx-vault-ps34-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let dirs = VaultDirs {
+            games: tmp.join("vault"),
+            system: tmp.join("system"),
+            pcsx2_bios: tmp.join("pcsx2-bios"),
+            rpcs3_dir: tmp.join("rpcs3"),
+            shadps4_dir: tmp.join("shadps4"),
+        };
+        let mut sbi_idx = Some(Vec::new());
+        let mut notices = Vec::new();
+
+        // `.pkg` cifrado de PS4 (`\x7FCNT`) debe rechazarse con mensaje claro.
+        let ps4_pkg = tmp.join("game.pkg");
+        fs::write(&ps4_pkg, b"\x7FCNT00000000").unwrap();
+        let err = import_single_path(&dirs, &ps4_pkg, Some(System::Ps4), false, &mut sbi_idx, &mut notices).unwrap_err();
+        assert!(err.contains("shadPS4"), "mensaje obtenido: {err}");
+
+        // `.rap` de 16 bytes debe copiarse en exdata de RPCS3.
+        let rap = tmp.join("EP0001-BLES00001_00-TESTLIC000000000.rap");
+        fs::write(&rap, [0x11u8; 16]).unwrap();
+        let n = import_single_path(&dirs, &rap, Some(System::Ps3), false, &mut sbi_idx, &mut notices).unwrap();
+        assert_eq!(n, 0);
+        assert!(titanyx_launcher::rpcs3::exdata_dir(&dirs.rpcs3_dir)
+            .join("EP0001-BLES00001_00-TESTLIC000000000.rap")
+            .is_file());
 
         let _ = fs::remove_dir_all(&tmp);
     }

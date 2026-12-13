@@ -18,7 +18,7 @@ use titanyx_ipc::{FromRunner, LaunchSpec, ToRunner, shm::ShmHost};
 use crossbeam_channel::{Receiver, Sender};
 use interprocess::local_socket::{Listener, ListenerNonblockingMode, ListenerOptions, Stream, prelude::*};
 
-use crate::{Backend, EmulatorsConfig, Emulator, Paths, System, controllers, core_filename, pcsx2};
+use crate::{Backend, EmulatorsConfig, Emulator, Paths, System, controllers, core_filename, pcsx2, rpcs3, shadps4};
 
 const WATCH_INTERVAL: Duration = Duration::from_millis(250);
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(50);
@@ -47,6 +47,12 @@ pub enum LaunchError {
     /// PS2 sin BIOS: la aporta el usuario y se copia a esta carpeta.
     #[error("PS2 necesita la BIOS de tu consola")]
     MissingBios(std::path::PathBuf),
+    /// PS3 sin firmware oficial instalado todavía.
+    #[error("PS3 necesita instalar el firmware oficial PS3UPDAT.PUP")]
+    MissingPs3Firmware,
+    /// Imagen ISO de PS3 cifrada o inválida.
+    #[error("{0}")]
+    InvalidPs3Iso(String),
 }
 
 #[derive(Debug)]
@@ -57,6 +63,15 @@ pub struct GameSession {
     child: Arc<Mutex<Child>>,
     control: Arc<OnceLock<Arc<Stream>>>,
     events: Receiver<SessionEvent>,
+    mounted_iso: Option<std::path::PathBuf>,
+}
+
+impl Drop for GameSession {
+    fn drop(&mut self) {
+        if let Some(iso) = self.mounted_iso.take() {
+            rpcs3::dismount_ps3_iso(&iso);
+        }
+    }
 }
 
 impl GameSession {
@@ -91,7 +106,7 @@ impl GameSession {
     }
 }
 
-/// Opciones completas de lanzamiento (embebido, audio, autoguardado y perfil PS2).
+/// Opciones completas de lanzamiento (embebido, audio, autoguardado y perfiles por sistema).
 #[derive(Debug, Clone)]
 pub struct LaunchOptions {
     pub resume_state: bool,
@@ -100,7 +115,14 @@ pub struct LaunchOptions {
     pub volume_pct: u8,
     pub muted: bool,
     pub language_spanish: bool,
+    /// Núcleo libretro específico elegido o auditado (p. ej. `fbneo`, `mame2003_plus`, `mame`).
+    pub core_override: Option<String>,
+    /// Opciones libretro pre-inyectadas para el núcleo activo.
+    pub core_options: Vec<(String, String)>,
+    pub game_serial: Option<String>,
     pub pcsx2_perf: Option<pcsx2::Pcsx2PerformanceConfig>,
+    pub rpcs3_perf: Option<rpcs3::Rpcs3PerformanceConfig>,
+    pub shadps4_perf: Option<shadps4::ShadPs4PerformanceConfig>,
 }
 
 impl Default for LaunchOptions {
@@ -112,7 +134,12 @@ impl Default for LaunchOptions {
             volume_pct: 100,
             muted: false,
             language_spanish: true,
+            core_override: None,
+            core_options: Vec::new(),
+            game_serial: None,
             pcsx2_perf: Some(pcsx2::Pcsx2PerformanceConfig::default()),
+            rpcs3_perf: Some(rpcs3::Rpcs3PerformanceConfig::default()),
+            shadps4_perf: Some(shadps4::ShadPs4PerformanceConfig::default()),
         }
     }
 }
@@ -155,20 +182,22 @@ pub fn launch_with_config(
 ) -> Result<GameSession, LaunchError> {
     match system.backend() {
         Backend::Libretro { core } => {
-            let core_path = paths.cores_dir.join(core_filename(core));
+            let active_core = options.core_override.as_deref().unwrap_or(core);
+            let core_path = paths.cores_dir.join(core_filename(active_core));
             if !core_path.exists() {
                 return Err(LaunchError::MissingCore(core_path));
             }
             let runner = RunnerLaunch {
                 core_path: &core_path,
                 rom,
-                save_dir: paths.saves_dir.join(core),
+                save_dir: paths.saves_dir.join(active_core),
                 fullscreen: !options.embedded,
                 resume_state: options.resume_state,
                 embedded: options.embedded,
                 auto_save_on_exit: options.auto_save_on_exit,
                 volume_pct: options.volume_pct,
                 muted: options.muted,
+                core_options: options.core_options.clone(),
             };
             launch_runner(system, &runner, paths, notify)
         }
@@ -188,6 +217,7 @@ pub struct RunnerLaunch<'a> {
     pub auto_save_on_exit: bool,
     pub volume_pct: u8,
     pub muted: bool,
+    pub core_options: Vec<(String, String)>,
 }
 
 /// Lanza el runner con un núcleo concreto y abre el canal IPC.
@@ -230,6 +260,7 @@ pub fn launch_runner(
         auto_save_on_exit: runner.auto_save_on_exit,
         volume_pct: runner.volume_pct,
         muted: runner.muted,
+        core_options: runner.core_options.clone(),
     };
     // `runner_exe` es titanyx.exe: `--runner` lo pone en modo partida.
     let child = spawn(Command::new(&paths.runner_exe).arg("--runner").arg(spec.to_arg()))?;
@@ -238,7 +269,7 @@ pub fn launch_runner(
     let exited = Arc::new(AtomicBool::new(false));
     spawn_ipc_server(listener, control.clone(), exited.clone(), tx.clone(), notify.clone());
     spawn_watcher(child.clone(), Some(exited), tx, notify);
-    Ok(GameSession { system, pid, shm, child, control, events })
+    Ok(GameSession { system, pid, shm, child, control, events, mounted_iso: None })
 }
 
 fn launch_standalone(
@@ -253,15 +284,22 @@ fn launch_standalone(
     let launch = config.get(emulator);
     let program = resolve_program(system, &launch.program, paths);
     let mut resume_state_file: Option<std::path::PathBuf> = None;
+    let mut mounted_iso: Option<std::path::PathBuf> = None;
+    let mut effective_rom = rom.to_path_buf();
+
     match emulator {
         Emulator::Pcsx2 => {
             resume_state_file = prepare_pcsx2(config, &program, &paths.system_dir, rom, options)?;
         }
         Emulator::Dolphin => prepare_dolphin(&program),
-        Emulator::Rpcs3 => prepare_rpcs3(&program),
-        Emulator::ShadPs4 => {}
+        Emulator::Rpcs3 => {
+            let (target, mounted) = prepare_rpcs3(&program, rom, options)?;
+            effective_rom = target;
+            mounted_iso = mounted;
+        }
+        Emulator::ShadPs4 => prepare_shadps4(&program, paths, options),
     }
-    let mut args = launch.args_for(rom);
+    let mut args = launch.args_for(&effective_rom);
     if options.embedded {
         args = adapt_args_for_embedded(emulator, args, options.language_spanish, resume_state_file.as_deref());
     }
@@ -273,11 +311,19 @@ fn launch_standalone(
     }
     tracing::info!(?emulator, embedded = options.embedded, program = %program.display(), "lanzando motor");
     let (tx, events) = crossbeam_channel::unbounded();
-    let child = spawn(&mut command)?;
+    let child = match spawn(&mut command) {
+        Ok(c) => c,
+        Err(err) => {
+            if let Some(iso) = mounted_iso {
+                rpcs3::dismount_ps3_iso(&iso);
+            }
+            return Err(err);
+        }
+    };
     let pid = child.id();
     let child = Arc::new(Mutex::new(child));
     spawn_watcher(child.clone(), None, tx, notify);
-    Ok(GameSession { system, pid, shm: None, child, control: Arc::new(OnceLock::new()), events })
+    Ok(GameSession { system, pid, shm: None, child, control: Arc::new(OnceLock::new()), events, mounted_iso })
 }
 
 fn adapt_args_for_embedded(
@@ -325,15 +371,17 @@ fn adapt_args_for_embedded(
         }
         Emulator::Rpcs3 => args.into_iter().filter(|a| !a.eq_ignore_ascii_case("--fullscreen")).collect(),
         Emulator::ShadPs4 => {
-            let mut out = Vec::with_capacity(args.len());
+            let mut out = Vec::with_capacity(args.len() + 2);
             let mut iter = args.into_iter();
             while let Some(a) = iter.next() {
-                if a.eq_ignore_ascii_case("--fullscreen") {
+                if a.eq_ignore_ascii_case("--fullscreen") || a.eq_ignore_ascii_case("-f") {
                     let _ = iter.next();
                     continue;
                 }
                 out.push(a);
             }
+            out.insert(0, "false".to_owned());
+            out.insert(0, "--fullscreen".to_owned());
             out
         }
     }
@@ -423,24 +471,66 @@ fn prepare_dolphin(program: &Path) {
     }
 }
 
-/// Desactiva la pantalla de bienvenida y comprobación de actualizaciones en RPCS3
-/// para que `--no-gui` entre directo al juego sin mostrar el asistente inicial.
-fn prepare_rpcs3(program: &Path) {
-    let Some(dir) = program.parent().filter(|d| !d.as_os_str().is_empty()) else {
+/// Prepara RPCS3: comprueba firmware instalado, aplica configuración óptima y mandos,
+/// monta una `.iso` si procede y aplica ajustes específicos del título.
+fn prepare_rpcs3(
+    program: &Path,
+    rom: &Path,
+    options: &LaunchOptions,
+) -> Result<(std::path::PathBuf, Option<std::path::PathBuf>), LaunchError> {
+    let Some(dir) = rpcs3::rpcs3_dir_from_exe(program) else {
+        return Ok((rom.to_path_buf(), None));
+    };
+    if !rpcs3::is_firmware_installed(&dir) {
+        return Err(LaunchError::MissingPs3Firmware);
+    }
+    let mut perf = options.rpcs3_perf.clone().unwrap_or_default();
+    perf.embedded_window = options.embedded;
+    perf.volume_pct = if options.muted { 0 } else { options.volume_pct };
+    perf.language_spanish = options.language_spanish;
+    if let Err(error) = rpcs3::write_optimized_config(&dir, &perf) {
+        tracing::warn!(%error, "no se pudo preparar la configuración de PS3");
+    }
+    let pads = controllers::detect();
+    if !pads.is_empty()
+        && let Err(error) = rpcs3::write_controller_config(&dir, &pads)
+    {
+        tracing::warn!(%error, "no se pudieron configurar los mandos de PS3");
+    }
+
+    let is_iso = rom
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("iso"));
+    if is_iso {
+        let mounted = rpcs3::mount_ps3_iso(rom).map_err(LaunchError::InvalidPs3Iso)?;
+        if let Some(serial) = mounted.title_id.as_deref().or(options.game_serial.as_deref()) {
+            let _ = rpcs3::ensure_game_custom_config(&dir, serial);
+        }
+        return Ok((mounted.eboot_path, Some(mounted.iso_path)));
+    }
+
+    if let Some(serial) = options.game_serial.as_deref() {
+        let _ = rpcs3::ensure_game_custom_config(&dir, serial);
+    }
+    Ok((rom.to_path_buf(), None))
+}
+
+fn prepare_shadps4(program: &Path, paths: &Paths, options: &LaunchOptions) {
+    let Some(dir) = shadps4::shadps4_dir_from_exe(program) else {
         return;
     };
-    let gui_dir = dir.join("GuiConfigs");
-    if std::fs::create_dir_all(&gui_dir).is_err() {
-        return;
-    }
-    let ini_path = gui_dir.join("CurrentSettings.ini");
-    let mut text = std::fs::read_to_string(&ini_path).unwrap_or_default();
-    if !text.contains("showWelcomeScreen=") {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str("[main_window]\nshowWelcomeScreen=false\n\n[Meta]\ncheckUpdateStart=false\n");
-        let _ = std::fs::write(&ini_path, text);
+    let ps4_games = paths
+        .system_dir
+        .parent()
+        .map(|d| d.join("games").join("ps4"))
+        .unwrap_or_else(|| dir.join("games"));
+    let mut perf = options.shadps4_perf.clone().unwrap_or_default();
+    perf.embedded_window = options.embedded;
+    perf.volume_pct = if options.muted { 0 } else { options.volume_pct };
+    perf.language_spanish = options.language_spanish;
+    if let Err(error) = shadps4::write_optimized_config(&dir, &ps4_games, &perf) {
+        tracing::warn!(%error, "no se pudo preparar la configuración de PS4");
     }
 }
 

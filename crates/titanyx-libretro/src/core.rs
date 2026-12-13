@@ -97,16 +97,30 @@ macro_rules! sym {
 
 impl Core {
     pub fn load(path: &Path, frontend: Box<dyn Frontend>, dirs: &CoreDirs) -> Result<Self, CoreError> {
+        Self::load_with_options(path, frontend, dirs, &[])
+    }
+
+    pub fn load_with_options(
+        path: &Path,
+        frontend: Box<dyn Frontend>,
+        dirs: &CoreDirs,
+        core_options: &[(String, String)],
+    ) -> Result<Self, CoreError> {
         if CORE_ACTIVE.swap(true, Ordering::AcqRel) {
             return Err(CoreError::AlreadyLoaded);
         }
-        Self::load_inner(path, frontend, dirs).inspect_err(|_| {
+        Self::load_inner(path, frontend, dirs, core_options).inspect_err(|_| {
             callbacks::uninstall();
             CORE_ACTIVE.store(false, Ordering::Release);
         })
     }
 
-    fn load_inner(path: &Path, frontend: Box<dyn Frontend>, dirs: &CoreDirs) -> Result<Self, CoreError> {
+    fn load_inner(
+        path: &Path,
+        frontend: Box<dyn Frontend>,
+        dirs: &CoreDirs,
+        core_options: &[(String, String)],
+    ) -> Result<Self, CoreError> {
         // SAFETY: cargar una librería ejecuta sus constructores; los núcleos
         // vienen del buildbot oficial de libretro o del usuario.
         let lib = unsafe { Library::new(path) }?;
@@ -117,13 +131,20 @@ impl Core {
             return Err(CoreError::ApiVersion(version));
         }
 
+        let mut variables = HashMap::with_capacity(core_options.len());
+        for (k, v) in core_options {
+            if let (Ok(ck), Ok(cv)) = (CString::new(k.as_str()), CString::new(v.as_str())) {
+                variables.insert(ck, cv);
+            }
+        }
+
         callbacks::install(Session {
             frontend,
             env: EnvState {
                 pixel_format: PixelFormat::Xrgb1555,
                 system_dir: path_to_cstring(&dirs.system)?,
                 save_dir: path_to_cstring(&dirs.saves)?,
-                variables: HashMap::new(),
+                variables,
                 variables_dirty: false,
             },
             audio: Vec::with_capacity(8192),

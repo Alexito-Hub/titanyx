@@ -11,7 +11,7 @@ use crate::nav::Nav;
 use crate::plugins::{
     IndexState, JobState, LocalCatalogState, game_key, game_target, install_key, local_item_key,
 };
-use crate::{App, PluginsTab, Screen};
+use crate::{App, LocalPluginFocus, PluginsFocus, PluginsTab, Screen};
 
 const ROW_H: f32 = 86.0;
 const ROW_GAP: f32 = 14.0;
@@ -57,13 +57,16 @@ impl App {
             PluginsTab::Installed => self.installed_rows(),
         };
         let mut action = None;
+        let mut click_install_local = false;
+        if let PluginsFocus::Tabs(i) = self.plugins_view.focus
+            && i > 2
+        {
+            self.plugins_view.focus = PluginsFocus::Tabs(2);
+        }
         for nav in navs {
-            let selected = &mut self.plugins_view.selected;
-            match nav {
-                Nav::Back => return self.go_home(),
-                Nav::Up => *selected = selected.saturating_sub(1),
-                Nav::Down => *selected = (*selected + 1).min(rows.len().saturating_sub(1)),
-                Nav::Left | Nav::Right => {
+            match (self.plugins_view.focus, nav) {
+                (_, Nav::Back) => return self.go_home(),
+                (_, Nav::PrevTab | Nav::NextTab) => {
                     self.plugins_view.tab = match self.plugins_view.tab {
                         PluginsTab::Explore => PluginsTab::Installed,
                         PluginsTab::Installed => PluginsTab::Explore,
@@ -71,9 +74,76 @@ impl App {
                     self.plugins_view.selected = 0;
                     return;
                 }
-                Nav::Confirm => action = rows.get(*selected).map(|r| r.primary.2.clone()),
-                Nav::Secondary => action = rows.get(*selected).and_then(|r| r.secondary.as_ref().map(|s| s.1.clone())),
+                (PluginsFocus::Tabs(i), Nav::Left) => {
+                    let next = i.saturating_sub(1);
+                    self.plugins_view.focus = PluginsFocus::Tabs(next);
+                    if next == 0 {
+                        self.plugins_view.tab = PluginsTab::Explore;
+                        self.plugins_view.selected = 0;
+                    } else if next == 1 {
+                        self.plugins_view.tab = PluginsTab::Installed;
+                        self.plugins_view.selected = 0;
+                    }
+                }
+                (PluginsFocus::Tabs(i), Nav::Right) => {
+                    let next = (i + 1).min(2);
+                    self.plugins_view.focus = PluginsFocus::Tabs(next);
+                    if next == 0 {
+                        self.plugins_view.tab = PluginsTab::Explore;
+                        self.plugins_view.selected = 0;
+                    } else if next == 1 {
+                        self.plugins_view.tab = PluginsTab::Installed;
+                        self.plugins_view.selected = 0;
+                    }
+                }
+                (PluginsFocus::Tabs(_), Nav::Down) => {
+                    if !rows.is_empty() {
+                        self.plugins_view.focus = PluginsFocus::List;
+                    }
+                }
+                (PluginsFocus::Tabs(2), Nav::Confirm) => click_install_local = true,
+                (PluginsFocus::Tabs(i), Nav::Confirm) => {
+                    self.plugins_view.tab = if i == 0 { PluginsTab::Explore } else { PluginsTab::Installed };
+                    if !rows.is_empty() {
+                        self.plugins_view.focus = PluginsFocus::List;
+                    }
+                }
+                (PluginsFocus::List, Nav::Up) => {
+                    if self.plugins_view.selected == 0 {
+                        let tab_idx = if self.plugins_view.tab == PluginsTab::Explore { 0 } else { 1 };
+                        self.plugins_view.focus = PluginsFocus::Tabs(tab_idx);
+                    } else {
+                        self.plugins_view.selected = self.plugins_view.selected.saturating_sub(1);
+                    }
+                }
+                (PluginsFocus::List, Nav::Down) => {
+                    self.plugins_view.selected = (self.plugins_view.selected + 1).min(rows.len().saturating_sub(1));
+                }
+                (PluginsFocus::List, Nav::Left | Nav::Right) => {
+                    self.plugins_view.tab = match self.plugins_view.tab {
+                        PluginsTab::Explore => PluginsTab::Installed,
+                        PluginsTab::Installed => PluginsTab::Explore,
+                    };
+                    self.plugins_view.selected = 0;
+                    return;
+                }
+                (PluginsFocus::List, Nav::Confirm) => {
+                    if rows.is_empty() && self.plugins_view.tab == PluginsTab::Installed {
+                        click_install_local = true;
+                    } else {
+                        action = rows.get(self.plugins_view.selected).map(|r| r.primary.2.clone());
+                    }
+                }
+                (PluginsFocus::List, Nav::Secondary) => {
+                    action = rows
+                        .get(self.plugins_view.selected)
+                        .and_then(|r| r.secondary.as_ref().map(|s| s.1.clone()));
+                }
+                _ => {}
             }
+        }
+        if click_install_local {
+            self.install_local_plugin();
         }
 
         let area = ui.max_rect();
@@ -87,7 +157,11 @@ impl App {
         let installed = self.installed_plugins.len() + self.installed_local_plugins.len();
         let tabs = [(PluginsTab::Explore, "Explorar".to_owned()), (PluginsTab::Installed, format!("Instalados ({installed})"))];
         let mut x = area.left() + 56.0;
-        for (tab, label) in tabs {
+        let tab_focus = match self.plugins_view.focus {
+            PluginsFocus::Tabs(i) => Some(i),
+            PluginsFocus::List => None,
+        };
+        for (idx, (tab, label)) in tabs.into_iter().enumerate() {
             let width = 150.0;
             let rect = Rect::from_min_size(Pos2::new(x, area.top() + 104.0), Vec2::new(width, 40.0));
             let response = ui.interact(rect, egui::Id::unique(("plugins-tab", label.as_str())), Sense::click());
@@ -95,10 +169,14 @@ impl App {
             let t = ui.ctx().animate_bool_with_time(response.id, active, 0.15);
             let painter = ui.painter();
             painter.rect_filled(rect, 20, theme::lerp_color(theme::surface(), theme::accent(), t * 0.9));
+            if tab_focus == Some(idx) {
+                painter.rect_stroke(rect.expand(2.0), 22, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+            }
             painter.text(rect.center(), Align2::CENTER_CENTER, label, font(15.0), theme::lerp_color(theme::text(), theme::bg(), t));
             if response.clicked() && !active {
                 self.plugins_view.tab = tab;
                 self.plugins_view.selected = 0;
+                self.plugins_view.focus = PluginsFocus::Tabs(idx);
             }
             x += width + 12.0;
         }
@@ -107,6 +185,9 @@ impl App {
             Rect::from_min_size(Pos2::new(area.right() - 56.0 - 186.0, area.top() + 104.0), Vec2::new(186.0, 40.0));
         if pill_button(ui, install_local_rect, "Importar plugin…", ButtonStyle::Quiet, egui::Id::unique("install-local-plugin")) {
             self.install_local_plugin();
+        }
+        if tab_focus == Some(2) {
+            ui.painter().rect_stroke(install_local_rect.expand(2.0), 22, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
         }
 
         let list = Rect::from_min_max(Pos2::new(area.left() + 56.0, area.top() + 164.0), Pos2::new(area.right() - 56.0, area.bottom() - 12.0));
@@ -142,7 +223,8 @@ impl App {
             return;
         }
 
-        let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::Plugins, time);
+        let list_focused = matches!(self.plugins_view.focus, PluginsFocus::List);
+        let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::Plugins, list_focused, time);
         if let Some(clicked) = clicked.or(action) {
             self.run_row_action(clicked);
         }
@@ -213,6 +295,8 @@ impl App {
                 }
                 Nav::Up => *selected = selected.saturating_sub(1),
                 Nav::Down => *selected = (*selected + 1).min(rows.len().saturating_sub(1)),
+                Nav::PrevTab => *selected = selected.saturating_sub(5),
+                Nav::NextTab => *selected = (*selected + 5).min(rows.len().saturating_sub(1)),
                 Nav::Confirm => action = rows.get(*selected).map(|r| r.primary.2.clone()),
                 _ => {}
             }
@@ -227,7 +311,7 @@ impl App {
             return;
         }
         let list = Rect::from_min_max(Pos2::new(area.left() + 56.0, area.top() + 112.0), Pos2::new(area.right() - 56.0, area.bottom() - 12.0));
-        let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::Catalog, time);
+        let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::Catalog, true, time);
         if let Some(RowAction::Download { plugin, game }) = clicked.or(action)
             && let Some(game) = catalog.games.get(game).cloned()
         {
@@ -327,15 +411,136 @@ impl App {
             }
         };
 
+        let sys_options: &[(Option<&str>, &str)] = &[
+            (None, "Todas"),
+            (Some("arcade"), "Arcade"),
+            (Some("nes"), "NES"),
+            (Some("snes"), "SNES"),
+            (Some("gba"), "GBA"),
+            (Some("ps1"), "PS1"),
+            (Some("ps2"), "PS2"),
+            (Some("gamecube"), "GC"),
+            (Some("wii"), "Wii"),
+            (Some("ps3"), "PS3"),
+            (Some("ps4"), "PS4"),
+        ];
+        let lang_options: &[(Option<&str>, &str)] = &[
+            (None, "Todos"),
+            (Some("es"), "Español"),
+            (Some("en"), "Inglés"),
+            (Some("ja"), "Japonés"),
+            (Some("multi"), "Multi"),
+        ];
+
         let mut action = None;
+        let mut nav_trigger_discover = false;
+        let mut nav_toolbar_action: Option<usize> = None;
         if !self.local_plugin_view.show_add_source {
             for nav in navs {
-                let selected = &mut self.local_plugin_view.selected;
-                match nav {
-                    Nav::Back => return go_back(self),
-                    Nav::Up => *selected = selected.saturating_sub(1),
-                    Nav::Down => *selected = (*selected + 1).min(rows.len().saturating_sub(1)),
-                    Nav::Confirm => action = rows.get(*selected).map(|r| r.primary.2.clone()),
+                match (self.local_plugin_view.focus, nav) {
+                    (_, Nav::Back) => return go_back(self),
+                    (_, Nav::PrevTab) => {
+                        let cur = sys_options
+                            .iter()
+                            .position(|(o, _)| *o == self.local_plugin_view.system.as_deref())
+                            .unwrap_or(0);
+                        let next = if cur == 0 { sys_options.len() - 1 } else { cur - 1 };
+                        self.local_plugin_view.system = sys_options[next].0.map(str::to_owned);
+                        self.local_plugin_view.selected = 0;
+                        nav_trigger_discover = true;
+                    }
+                    (_, Nav::NextTab) => {
+                        let cur = sys_options
+                            .iter()
+                            .position(|(o, _)| *o == self.local_plugin_view.system.as_deref())
+                            .unwrap_or(0);
+                        let next = (cur + 1) % sys_options.len();
+                        self.local_plugin_view.system = sys_options[next].0.map(str::to_owned);
+                        self.local_plugin_view.selected = 0;
+                        nav_trigger_discover = true;
+                    }
+                    (LocalPluginFocus::Toolbar(i), Nav::Left) => {
+                        self.local_plugin_view.focus = LocalPluginFocus::Toolbar(i.saturating_sub(1));
+                    }
+                    (LocalPluginFocus::Toolbar(i), Nav::Right) => {
+                        self.local_plugin_view.focus = LocalPluginFocus::Toolbar((i + 1).min(3));
+                    }
+                    (LocalPluginFocus::Toolbar(_), Nav::Down) => {
+                        let cur = sys_options
+                            .iter()
+                            .position(|(o, _)| *o == self.local_plugin_view.system.as_deref())
+                            .unwrap_or(0);
+                        self.local_plugin_view.focus = LocalPluginFocus::Systems(cur);
+                    }
+                    (LocalPluginFocus::Toolbar(i), Nav::Confirm) => nav_toolbar_action = Some(i),
+
+                    (LocalPluginFocus::Systems(i), Nav::Left) => {
+                        self.local_plugin_view.focus = LocalPluginFocus::Systems(i.saturating_sub(1));
+                    }
+                    (LocalPluginFocus::Systems(i), Nav::Right) => {
+                        self.local_plugin_view.focus = LocalPluginFocus::Systems((i + 1).min(sys_options.len() - 1));
+                    }
+                    (LocalPluginFocus::Systems(_), Nav::Up) => {
+                        self.local_plugin_view.focus = LocalPluginFocus::Toolbar(0);
+                    }
+                    (LocalPluginFocus::Systems(_), Nav::Down) => {
+                        let cur = lang_options
+                            .iter()
+                            .position(|(o, _)| *o == self.local_plugin_view.language.as_deref())
+                            .unwrap_or(0);
+                        self.local_plugin_view.focus = LocalPluginFocus::Languages(cur);
+                    }
+                    (LocalPluginFocus::Systems(i), Nav::Confirm) => {
+                        if let Some((opt, _)) = sys_options.get(i) {
+                            self.local_plugin_view.system = opt.map(str::to_owned);
+                            self.local_plugin_view.selected = 0;
+                            nav_trigger_discover = true;
+                        }
+                    }
+
+                    (LocalPluginFocus::Languages(i), Nav::Left) => {
+                        self.local_plugin_view.focus = LocalPluginFocus::Languages(i.saturating_sub(1));
+                    }
+                    (LocalPluginFocus::Languages(i), Nav::Right) => {
+                        self.local_plugin_view.focus = LocalPluginFocus::Languages((i + 1).min(lang_options.len() - 1));
+                    }
+                    (LocalPluginFocus::Languages(_), Nav::Up) => {
+                        let cur = sys_options
+                            .iter()
+                            .position(|(o, _)| *o == self.local_plugin_view.system.as_deref())
+                            .unwrap_or(0);
+                        self.local_plugin_view.focus = LocalPluginFocus::Systems(cur);
+                    }
+                    (LocalPluginFocus::Languages(_), Nav::Down) => {
+                        if !rows.is_empty() {
+                            self.local_plugin_view.focus = LocalPluginFocus::Results;
+                        }
+                    }
+                    (LocalPluginFocus::Languages(i), Nav::Confirm) => {
+                        if let Some((opt, _)) = lang_options.get(i) {
+                            self.local_plugin_view.language = opt.map(str::to_owned);
+                            self.local_plugin_view.selected = 0;
+                            nav_trigger_discover = true;
+                        }
+                    }
+
+                    (LocalPluginFocus::Results, Nav::Up) => {
+                        if self.local_plugin_view.selected == 0 {
+                            let cur = lang_options
+                                .iter()
+                                .position(|(o, _)| *o == self.local_plugin_view.language.as_deref())
+                                .unwrap_or(0);
+                            self.local_plugin_view.focus = LocalPluginFocus::Languages(cur);
+                        } else {
+                            self.local_plugin_view.selected = self.local_plugin_view.selected.saturating_sub(1);
+                        }
+                    }
+                    (LocalPluginFocus::Results, Nav::Down) => {
+                        self.local_plugin_view.selected = (self.local_plugin_view.selected + 1).min(rows.len().saturating_sub(1));
+                    }
+                    (LocalPluginFocus::Results, Nav::Confirm) => {
+                        action = rows.get(self.local_plugin_view.selected).map(|r| r.primary.2.clone());
+                    }
                     _ => {}
                 }
             }
@@ -384,45 +589,58 @@ impl App {
             })
             .inner;
 
-        let mut trigger_discover = (text_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+        let toolbar_focus = match self.local_plugin_view.focus {
+            LocalPluginFocus::Toolbar(i) => Some(i),
+            _ => None,
+        };
+        let mut trigger_discover = nav_trigger_discover
+            || (text_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
             || pill_button(ui, search_btn_rect, "Buscar", ButtonStyle::Primary, egui::Id::unique("local-search-btn"))
-            || pill_button(ui, refresh_rect, "Refrescar", ButtonStyle::Quiet, egui::Id::unique("local-refresh-btn"));
+            || pill_button(ui, refresh_rect, "Refrescar", ButtonStyle::Quiet, egui::Id::unique("local-refresh-btn"))
+            || matches!(nav_toolbar_action, Some(0) | Some(2));
+        if toolbar_focus == Some(0) {
+            ui.painter().rect_stroke(search_btn_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+        } else if toolbar_focus == Some(2) {
+            ui.painter().rect_stroke(refresh_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+        }
 
         let add_label = if self.local_plugin_view.show_add_source { "Cerrar" } else { "+ Fuente" };
-        if pill_button(ui, add_src_rect, add_label, ButtonStyle::Quiet, egui::Id::unique("local-add-source-btn")) {
+        if pill_button(ui, add_src_rect, add_label, ButtonStyle::Quiet, egui::Id::unique("local-add-source-btn"))
+            || nav_toolbar_action == Some(1)
+        {
             self.local_plugin_view.show_add_source = !self.local_plugin_view.show_add_source;
             if self.local_plugin_view.show_add_source && self.local_plugin_view.source_form.system.is_none() {
                 self.local_plugin_view.source_form.system = self.local_plugin_view.system.clone();
             }
         }
-        if pill_button(ui, folder_rect, "Mis juegos", ButtonStyle::Quiet, egui::Id::unique("local-folder-btn")) {
+        if toolbar_focus == Some(1) {
+            ui.painter().rect_stroke(add_src_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+        }
+        if pill_button(ui, folder_rect, "Mis juegos", ButtonStyle::Quiet, egui::Id::unique("local-folder-btn"))
+            || nav_toolbar_action == Some(3)
+        {
             self.open_library();
+        }
+        if toolbar_focus == Some(3) {
+            ui.painter().rect_stroke(folder_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
         }
 
         // Fila 2: chips de Consola / Arquitectura.
         let sys_top = bar_top + 48.0;
-        let sys_options: &[(Option<&str>, &str)] = &[
-            (None, "Todas"),
-            (Some("arcade"), "Arcade"),
-            (Some("nes"), "NES"),
-            (Some("snes"), "SNES"),
-            (Some("gba"), "GBA"),
-            (Some("ps1"), "PS1"),
-            (Some("ps2"), "PS2"),
-            (Some("gamecube"), "GC"),
-            (Some("wii"), "Wii"),
-            (Some("ps3"), "PS3"),
-            (Some("ps4"), "PS4"),
-        ];
+        let sys_focus = match self.local_plugin_view.focus {
+            LocalPluginFocus::Systems(i) => Some(i),
+            _ => None,
+        };
         ui.painter().text(Pos2::new(left, sys_top + 15.0), Align2::LEFT_CENTER, "Consola:", font(13.0), theme::muted());
         let mut cx = left + 68.0;
-        for (opt, label) in sys_options {
+        for (idx, (opt, label)) in sys_options.iter().enumerate() {
             let active = self.local_plugin_view.system.as_deref() == *opt;
             let w = (label.len() as f32 * 8.5 + 24.0).max(56.0);
             let rect = Rect::from_min_size(Pos2::new(cx, sys_top), Vec2::new(w, 30.0));
-            if filter_chip(ui, rect, label, active, egui::Id::unique(("sys-chip", *label))) {
+            if filter_chip(ui, rect, label, active, sys_focus == Some(idx), egui::Id::unique(("sys-chip", *label))) {
                 self.local_plugin_view.system = opt.map(str::to_owned);
                 self.local_plugin_view.selected = 0;
+                self.local_plugin_view.focus = LocalPluginFocus::Systems(idx);
                 trigger_discover = true;
             }
             cx += w + 8.0;
@@ -430,22 +648,20 @@ impl App {
 
         // Fila 3: chips de Idioma.
         let lang_top = sys_top + 38.0;
-        let lang_options: &[(Option<&str>, &str)] = &[
-            (None, "Todos"),
-            (Some("es"), "Español"),
-            (Some("en"), "Inglés"),
-            (Some("ja"), "Japonés"),
-            (Some("multi"), "Multi"),
-        ];
+        let lang_focus = match self.local_plugin_view.focus {
+            LocalPluginFocus::Languages(i) => Some(i),
+            _ => None,
+        };
         ui.painter().text(Pos2::new(left, lang_top + 15.0), Align2::LEFT_CENTER, "Idioma:", font(13.0), theme::muted());
         let mut lx = left + 68.0;
-        for (opt, label) in lang_options {
+        for (idx, (opt, label)) in lang_options.iter().enumerate() {
             let active = self.local_plugin_view.language.as_deref() == *opt;
             let w = (label.len() as f32 * 8.5 + 26.0).max(64.0);
             let rect = Rect::from_min_size(Pos2::new(lx, lang_top), Vec2::new(w, 30.0));
-            if filter_chip(ui, rect, label, active, egui::Id::unique(("lang-chip", *label))) {
+            if filter_chip(ui, rect, label, active, lang_focus == Some(idx), egui::Id::unique(("lang-chip", *label))) {
                 self.local_plugin_view.language = opt.map(str::to_owned);
                 self.local_plugin_view.selected = 0;
+                self.local_plugin_view.focus = LocalPluginFocus::Languages(idx);
                 trigger_discover = true;
             }
             lx += w + 8.0;
@@ -513,7 +729,8 @@ impl App {
             LocalCatalogState::Ready(_) => {}
         }
 
-        let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::LocalCatalog, time);
+        let results_focused = matches!(self.local_plugin_view.focus, LocalPluginFocus::Results);
+        let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::LocalCatalog, results_focused, time);
         if let Some(RowAction::DownloadLocal(item)) = clicked.or(action)
             && let Some(resource) = ready_items.get(item).cloned()
         {
@@ -734,7 +951,7 @@ impl App {
         pill_button(ui, rect, label, ButtonStyle::Primary, egui::Id::unique(("message-button", title)))
     }
 
-    fn draw_rows(&mut self, ui: &mut egui::Ui, area: Rect, rows: &[Row], kind: PluginsListKind, time: f64) -> Option<RowAction> {
+    fn draw_rows(&mut self, ui: &mut egui::Ui, area: Rect, rows: &[Row], kind: PluginsListKind, list_focused: bool, time: f64) -> Option<RowAction> {
         let selected = match kind {
             PluginsListKind::Plugins => &mut self.plugins_view.selected,
             PluginsListKind::Catalog => &mut self.catalog_view.selected,
@@ -755,7 +972,7 @@ impl App {
                 continue;
             }
             let rect = Rect::from_min_size(Pos2::new(area.left(), top), Vec2::new(area.width(), ROW_H));
-            let is_selected = index == selected_index;
+            let is_selected = list_focused && index == selected_index;
             let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("row", kind as u8, index)), is_selected, 0.15);
             if is_selected {
                 theme::selection_glow(&painter, rect, 20.0, t * 0.7, time);
@@ -888,7 +1105,7 @@ fn kind_badge(kind: &str) -> (&'static str, Color32) {
     }
 }
 
-fn filter_chip(ui: &mut egui::Ui, rect: Rect, label: &str, active: bool, id: egui::Id) -> bool {
+fn filter_chip(ui: &mut egui::Ui, rect: Rect, label: &str, active: bool, focused: bool, id: egui::Id) -> bool {
     let response = ui.interact(rect, id, Sense::click());
     let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
     let painter = ui.painter();
@@ -900,6 +1117,9 @@ fn filter_chip(ui: &mut egui::Ui, rect: Rect, label: &str, active: bool, id: egu
         painter.rect_filled(rect, radius, theme::lerp_color(theme::surface(), theme::surface_hi(), hover));
         painter.rect_stroke(rect, radius, Stroke::new(1.0, theme::line()), egui::StrokeKind::Inside);
         painter.text(rect.center(), Align2::CENTER_CENTER, label, font(13.0), theme::text());
+    }
+    if focused {
+        painter.rect_stroke(rect.expand(2.0), radius.saturating_add(2), Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
     }
     response.clicked()
 }

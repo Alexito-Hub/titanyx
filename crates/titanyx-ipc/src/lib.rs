@@ -36,6 +36,9 @@ pub struct LaunchSpec {
     pub volume_pct: u8,
     #[serde(default)]
     pub muted: bool,
+    /// Opciones específicas para el núcleo (p. ej. skips de MAME/FBNeo).
+    #[serde(default)]
+    pub core_options: Vec<(String, String)>,
 }
 
 fn default_true() -> bool {

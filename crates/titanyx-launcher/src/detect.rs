@@ -24,18 +24,31 @@ pub struct SystemDetector;
 
 impl Classifier for SystemDetector {
     fn classify_dir(&self, dir: &Path) -> Option<Detected> {
-        // PS3 (disco o descarga descomprimida): <juego>/PS3_GAME/USRDIR/EBOOT.BIN
+        // PS3 disco: <juego>/PS3_GAME/USRDIR/EBOOT.BIN
         let eboot = dir.join("PS3_GAME").join("USRDIR").join("EBOOT.BIN");
         if eboot.is_file() {
-            let title = sfo_title(&dir.join("PS3_GAME").join("PARAM.SFO")).unwrap_or_else(|| dir_name(dir));
-            return Some(detected(System::Ps3, title, eboot));
+            let sfo = dir.join("PS3_GAME").join("PARAM.SFO");
+            let title = sfo_title(&sfo).unwrap_or_else(|| dir_name(dir));
+            let serial = sfo_field(&sfo, "TITLE_ID");
+            return Some(detected_with_serial(System::Ps3, title, serial, eboot));
+        }
+        // PS3 PSN / PKG instalado (`dev_hdd0/game/<TITLE_ID>/USRDIR/EBOOT.BIN`, nunca PS3_GAME solo).
+        if !dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("PS3_GAME")) {
+            let psn_eboot = dir.join("USRDIR").join("EBOOT.BIN");
+            let psn_sfo = dir.join("PARAM.SFO");
+            if psn_eboot.is_file() && psn_sfo.is_file() {
+                let title = sfo_title(&psn_sfo).unwrap_or_else(|| dir_name(dir));
+                let serial = sfo_field(&psn_sfo, "TITLE_ID").or_else(|| Some(dir_name(dir)));
+                return Some(detected_with_serial(System::Ps3, title, serial, psn_eboot));
+            }
         }
         // PS4 instalado: <juego>/eboot.bin + <juego>/sce_sys/param.sfo
         let sfo = dir.join("sce_sys").join("param.sfo");
         let eboot = dir.join("eboot.bin");
         if sfo.is_file() && eboot.is_file() {
             let title = sfo_title(&sfo).unwrap_or_else(|| dir_name(dir));
-            return Some(detected(System::Ps4, title, eboot));
+            let serial = sfo_field(&sfo, "TITLE_ID").or_else(|| Some(dir_name(dir)));
+            return Some(detected_with_serial(System::Ps4, title, serial, eboot));
         }
         None
     }
@@ -43,6 +56,14 @@ impl Classifier for SystemDetector {
     fn classify_file(&self, file: &Path) -> Option<Detected> {
         let ext = file.extension()?.to_str()?.to_ascii_lowercase();
         let title = file.file_stem()?.to_string_lossy().into_owned();
+        if ext == "iso" || ext == "img" {
+            if let Some((sys, iso_title, iso_serial)) = inspect_disc_metadata(file) {
+                let final_title = iso_title.unwrap_or_else(|| clean_display_title(&title, sys.id()));
+                return Some(detected_with_serial(sys, final_title, iso_serial, file.to_path_buf()));
+            }
+            let sys = hint(file, DISC_SYSTEMS)?;
+            return Some(detected(sys, clean_display_title(&title, sys.id()), file.to_path_buf()));
+        }
         let system = match ext.as_str() {
             "nes" | "fds" | "unf" | "unif" => System::Nes,
             "sfc" | "smc" | "fig" | "swc" => System::Snes,
@@ -59,31 +80,43 @@ impl Classifier for SystemDetector {
                 }
                 hint(file, &[System::Arcade]).unwrap_or(System::Arcade)
             }
-            "iso" | "img" => disc_system(file).or_else(|| hint(file, DISC_SYSTEMS))?,
             "chd" => chd_system(file).or_else(|| hint(file, &[System::Ps1, System::Ps2]))?,
             "cue" => return classify_cue(file, title),
             // Un .bin suelto sin .cue: solo si es una imagen de disco reconocible.
             "bin" => disc_system(file).or_else(|| hint(file, &[System::Ps1, System::Ps2]))?,
             _ => return None,
         };
-        Some(detected(system, clean_display_title(&title, system.id()), file.to_path_buf()))
+        let serial = match system {
+            System::Ps1 => ps1_disc_serial(file),
+            System::Ps2 => ps2_disc_serial(file),
+            _ => None,
+        };
+        Some(detected_with_serial(system, clean_display_title(&title, system.id()), serial, file.to_path_buf()))
     }
 }
 
 const DISC_SYSTEMS: &[System] = &[System::Ps1, System::Ps2, System::GameCube, System::Wii, System::Ps3];
 
-const ARCADE_BIOS_STEMS: &[&str] = &[
-    "neogeo", "qsound", "qsound_hle", "pgm", "skns", "ym2608", "decocass", "isgsm", "namcoc69",
-    "namcoc70", "namcoc75",
+pub const ARCADE_BIOS_STEMS: &[&str] = &[
+    "neogeo", "qsound", "qsound_hle", "pgm", "skns", "ym2608", "ym2413", "decocass", "isgsm",
+    "namcoc69", "namcoc70", "namcoc75", "naomi", "naomi2", "awbios", "stvbios", "sys573",
+    "zn1", "zn2", "tps", "konamigx", "taitogn", "cpzn1", "cpzn2", "acpsx", "hng64",
+    "midssio", "chihiro", "triforce", "galgbios", "bubsys", "sammymdl", "hikaru", "segasp",
+    "lindbios", "macsbios", "playch10", "nss", "megaplay", "megatech", "kviper",
+    "coh1000a", "coh1000c", "coh1000w", "coh1001l", "coh1002e", "coh1002m", "coh3002c", "coh3002t",
 ];
 
-fn is_arcade_bios_stem(stem: &str) -> bool {
+pub fn is_arcade_bios_stem(stem: &str) -> bool {
     let lower = stem.trim().to_ascii_lowercase();
     ARCADE_BIOS_STEMS.contains(&lower.as_str())
 }
 
 fn detected(system: System, title: String, launch_path: PathBuf) -> Detected {
-    Detected { system: system.id().to_owned(), title, launch_path, consumes: Vec::new() }
+    Detected { system: system.id().to_owned(), title, serial: None, launch_path, consumes: Vec::new() }
+}
+
+fn detected_with_serial(system: System, title: String, serial: Option<String>, launch_path: PathBuf) -> Detected {
+    Detected { system: system.id().to_owned(), title, serial, launch_path, consumes: Vec::new() }
 }
 
 fn dir_name(dir: &Path) -> String {
@@ -107,9 +140,15 @@ fn classify_cue(cue: &Path, title: String) -> Option<Detected> {
         .collect();
     let first = tracks.first()?;
     let system = disc_system(first).or_else(|| hint(cue, &[System::Ps1, System::Ps2]))?;
+    let serial = match system {
+        System::Ps1 => ps1_disc_serial(cue),
+        System::Ps2 => ps2_disc_serial(first),
+        _ => None,
+    };
     Some(Detected {
         system: system.id().to_owned(),
         title: clean_display_title(&title, system.id()),
+        serial,
         launch_path: cue.to_path_buf(),
         consumes: tracks,
     })
@@ -402,29 +441,57 @@ pub fn ps2_disc_serial(path: &Path) -> Option<String> {
 
 /// ISO 2048, BIN raw 2352 (modo 1 o 2), o imagen GameCube/Wii.
 fn disc_system(path: &Path) -> Option<System> {
+    inspect_disc_metadata(path).map(|(sys, _, _)| sys)
+}
+
+/// Lee `(sistema, título_opcional, serial_opcional)` de una imagen de disco sin extraerla.
+fn inspect_disc_metadata(path: &Path) -> Option<(System, Option<String>, Option<String>)> {
     let mut file = File::open(path).ok()?;
     let mut head = [0u8; 0x20];
     file.read_exact(&mut head).ok()?;
     if u32::from_be_bytes(head[0x18..0x1C].try_into().ok()?) == WII_MAGIC {
-        return Some(System::Wii);
+        return Some((System::Wii, None, None));
     }
     if u32::from_be_bytes(head[0x1C..0x20].try_into().ok()?) == GAMECUBE_MAGIC {
-        return Some(System::GameCube);
+        return Some((System::GameCube, None, None));
     }
 
     let mut disc = Iso9660::open(file, &head)?;
     let files = disc.root_files()?;
-    let find = |name: &str| files.iter().find(|f| f.name.eq_ignore_ascii_case(name));
-    if find("PS3_DISC.SFB;1").is_some() {
-        return Some(System::Ps3);
+    let find = |name: &str| {
+        files
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(name) || f.name.eq_ignore_ascii_case(&format!("{name};1")))
+    };
+    if find("PS3_DISC.SFB").is_some() {
+        let mut ps3_title = None;
+        let mut ps3_serial = None;
+        if let Some(dir) = find("PS3_GAME")
+            && let Some(sub) = disc.dir_files(dir.lba, dir.size)
+            && let Some(sfo) = sub
+                .iter()
+                .find(|f| f.name.eq_ignore_ascii_case("PARAM.SFO") || f.name.eq_ignore_ascii_case("PARAM.SFO;1"))
+            && let Some(raw) = disc.read_file(sfo.lba, sfo.size.min(64 * 1024))
+        {
+            ps3_title = parse_sfo_field(&raw, "TITLE");
+            ps3_serial = parse_sfo_field(&raw, "TITLE_ID");
+        }
+        return Some((System::Ps3, ps3_title, ps3_serial));
     }
-    let cnf = find("SYSTEM.CNF;1")?;
+    let cnf = find("SYSTEM.CNF")?;
     let text = disc.read_file(cnf.lba, cnf.size.min(4096))?;
-    let text = String::from_utf8_lossy(&text).to_ascii_uppercase();
-    if text.contains("BOOT2") {
-        Some(System::Ps2)
-    } else if text.contains("BOOT") {
-        Some(System::Ps1)
+    let text_str = String::from_utf8_lossy(&text);
+    let upper = text_str.to_ascii_uppercase();
+    if upper.contains("BOOT2") {
+        let serial = text_str
+            .lines()
+            .find_map(|l| l.split_once('=').filter(|(k, _)| k.trim().eq_ignore_ascii_case("BOOT2")).and_then(|(_, v)| normalize_ps1_serial(v)));
+        Some((System::Ps2, None, serial))
+    } else if upper.contains("BOOT") {
+        let serial = text_str
+            .lines()
+            .find_map(|l| l.split_once('=').filter(|(k, _)| k.trim().eq_ignore_ascii_case("BOOT")).and_then(|(_, v)| normalize_ps1_serial(v)));
+        Some((System::Ps1, None, serial))
     } else {
         None
     }
@@ -471,7 +538,11 @@ impl Iso9660 {
         let root = &pvd[156..156 + 34];
         let lba = u32::from_le_bytes(root[2..6].try_into().ok()?);
         let size = u32::from_le_bytes(root[10..14].try_into().ok()?);
-        let sectors = size.div_ceil(2048).min(16);
+        self.dir_files(lba, size)
+    }
+
+    fn dir_files(&mut self, lba: u32, size: u32) -> Option<Vec<RootFile>> {
+        let sectors = size.div_ceil(2048).clamp(1, 16);
         let mut files = Vec::new();
         for i in 0..sectors {
             let data = self.sector(lba + i)?;
@@ -543,11 +614,16 @@ fn chd_system(path: &Path) -> Option<System> {
 
 /// Lee la clave `TITLE` de un `PARAM.SFO`.
 pub fn sfo_title(path: &Path) -> Option<String> {
-    let data = std::fs::read(path).ok()?;
-    parse_sfo_title(&data)
+    sfo_field(path, "TITLE")
 }
 
-fn parse_sfo_title(data: &[u8]) -> Option<String> {
+/// Lee cualquier campo UTF-8 de un `PARAM.SFO` (`TITLE`, `TITLE_ID`, `CATEGORY`, `APP_VER`…).
+pub fn sfo_field(path: &Path, target_key: &str) -> Option<String> {
+    let data = std::fs::read(path).ok()?;
+    parse_sfo_field(&data, target_key)
+}
+
+pub fn parse_sfo_field(data: &[u8], target_key: &str) -> Option<String> {
     let u32_at = |at: usize| data.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap_or_default()));
     let u16_at = |at: usize| data.get(at..at + 2).map(|b| u16::from_le_bytes(b.try_into().unwrap_or_default()));
     if data.get(..4)? != b"\0PSF" {
@@ -560,7 +636,7 @@ fn parse_sfo_title(data: &[u8]) -> Option<String> {
         let entry = 20 + i * 16;
         let key_start = key_table + u16_at(entry)? as usize;
         let key_end = key_start + data.get(key_start..)?.iter().position(|&b| b == 0)?;
-        if data.get(key_start..key_end)? != b"TITLE" {
+        if data.get(key_start..key_end)? != target_key.as_bytes() {
             return None;
         }
         let len = u32_at(entry + 4)? as usize;
@@ -739,6 +815,14 @@ mod tests {
         let game = SystemDetector.classify_dir(&ps3).unwrap();
         assert_eq!((game.system.as_str(), game.title.as_str()), ("ps3", "Juego de PS3"));
         assert!(game.launch_path.ends_with("EBOOT.BIN"));
+
+        let ps3_psn = root.join("NPUB31848");
+        std::fs::create_dir_all(ps3_psn.join("USRDIR")).unwrap();
+        std::fs::write(ps3_psn.join("USRDIR").join("EBOOT.BIN"), b"SCE").unwrap();
+        std::fs::write(ps3_psn.join("PARAM.SFO"), fake_sfo("Juego PSN PS3")).unwrap();
+        let psn = SystemDetector.classify_dir(&ps3_psn).unwrap();
+        assert_eq!((psn.system.as_str(), psn.title.as_str()), ("ps3", "Juego PSN PS3"));
+        assert_eq!(psn.serial.as_deref(), Some("NPUB31848"));
 
         let ps4 = root.join("CUSA00000");
         std::fs::create_dir_all(ps4.join("sce_sys")).unwrap();

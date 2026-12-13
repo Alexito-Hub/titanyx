@@ -193,10 +193,10 @@ async fn fetch_or_load_remote(
     }
 
     let mut req = client.get(url).header("Accept", "image/avif,image/webp,image/png,image/jpeg,*/*");
-    if url.contains("romsfun.com") {
-        req = req.header("Referer", "https://romsfun.com/");
-    } else if url.contains("hexrom.com") {
-        req = req.header("Referer", "https://hexrom.com/");
+    if let Ok(parsed) = url::Url::parse(url)
+        && let Some(host) = parsed.host_str()
+    {
+        req = req.header("Referer", format!("{}://{host}/", parsed.scheme()));
     }
     let resp = req.send().await.ok()?;
     if !resp.status().is_success() {

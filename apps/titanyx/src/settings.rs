@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use titanyx_launcher::pcsx2::Pcsx2PerformanceConfig;
+use titanyx_launcher::{
+    pcsx2::Pcsx2PerformanceConfig, rpcs3::Rpcs3PerformanceConfig, shadps4::ShadPs4PerformanceConfig,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -335,6 +337,40 @@ impl Settings {
             volume_pct: if self.muted { 0 } else { self.volume.min(100) },
             save_state_on_shutdown: self.auto_save_on_exit,
             language_spanish: self.language_spanish,
+        }
+    }
+
+    pub fn rpcs3_performance_config(&self, hw: &HardwareProfile) -> Rpcs3PerformanceConfig {
+        let tier = self.resolved_profile(hw);
+        let default_scale = match tier {
+            PerformanceProfile::Performance => 100,
+            PerformanceProfile::Balanced | PerformanceProfile::Auto => 100,
+            PerformanceProfile::HighQuality => 150,
+        };
+        let scale = match self.ps2_resolution {
+            Ps2Resolution::FollowProfile => default_scale,
+            Ps2Resolution::X1 => 100,
+            Ps2Resolution::X2 => 100,
+            Ps2Resolution::X3 => 150,
+            Ps2Resolution::X4 => 200,
+        };
+        Rpcs3PerformanceConfig {
+            resolution_scale_pct: scale,
+            vsync: self.vsync,
+            volume_pct: if self.muted { 0 } else { self.volume.min(100) },
+            language_spanish: self.language_spanish,
+            embedded_window: true,
+        }
+    }
+
+    pub fn shadps4_performance_config(&self, hw: &HardwareProfile) -> ShadPs4PerformanceConfig {
+        let tier = self.resolved_profile(hw);
+        ShadPs4PerformanceConfig {
+            neo_mode: matches!(tier, PerformanceProfile::HighQuality),
+            vsync: self.vsync,
+            volume_pct: if self.muted { 0 } else { self.volume.min(100) },
+            language_spanish: self.language_spanish,
+            embedded_window: true,
         }
     }
 }

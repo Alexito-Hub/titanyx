@@ -76,7 +76,7 @@ impl Default for EmulatorsConfig {
             // {rom}: EBOOT.BIN o carpeta del juego.
             rpcs3: StandaloneConfig::new("rpcs3", &["--no-gui", "--fullscreen", "{rom}"]),
             // {rom}: eboot.bin del juego instalado.
-            shadps4: StandaloneConfig::new("shadPS4", &["--fullscreen", "true", "--game", "{rom}"]),
+            shadps4: StandaloneConfig::new("shadPS4", &["--fullscreen", "true", "-g", "{rom}"]),
         }
     }
 }

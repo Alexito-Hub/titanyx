@@ -1,48 +1,74 @@
 # Titanyx
 
 Frontend de emulación nativo en Rust, con interfaz de consola, pensado para
-gastar poca memoria.
+gastar poca memoria y manejarse al 100 % con mando o teclado.
 
-- **Arcade, NES, SNES, GBA y PS1** con núcleos libretro, en un proceso aislado.
-- **PS2, GameCube/Wii, PS3 y PS4** con PCSX2, Dolphin, RPCS3 y shadPS4, que se
-  instalan solos desde sus fuentes oficiales.
-- **Biblioteca automática:** detecta el sistema de cada juego en tus carpetas.
-- **Plugins verificados** (temas, catálogos homebrew con licencia libre,
-  fuentes de carátulas), con índice firmado alojado en Cloudflare.
+🌐 **Web oficial y descargas:** <https://alexito-hub.github.io/titanyx/>
 
-Titanyx **no descarga juegos, BIOS ni firmwares**: tú aportas los tuyos.
+- **NES, SNES, GBA, Arcade y PlayStation 1** con núcleos libretro en un proceso
+  aislado (`titanyx-runner`), estados guardados y overlays integrados.
+- **PlayStation 2, GameCube, Wii, PlayStation 3 y PlayStation 4** mediante
+  PCSX2, Dolphin, RPCS3 y shadPS4, configurados automáticamente desde sus
+  lanzamientos oficiales con perfiles optimizados de vídeo y mando.
+- **Bóveda de juegos («Mis juegos»):** importa ROMs, ISOs, PKGs o carpetas
+  completas sin exponer rutas, con carátulas automáticas y limpieza segura.
+- **Sistema de plugins externo (`.titanyx-plugin`):** temas, utilidades y
+  proveedores de terceros viven totalmente fuera del binario principal y se
+  instalan o desinstalan desde la pestaña **Plugins** cuando tú quieras.
+- **Auto-actualización silenciosa desde GitHub Releases:** Titanyx verifica
+  nuevas versiones al iniciar y desde **Configuración → Actualizaciones**,
+  valida el `SHA-256` del instalador (`SHA256SUMS.txt`) y actualiza sin perder
+  tus juegos, partidas ni ajustes.
 
-## Empezar (Windows)
+Titanyx **no incluye ni descarga juegos, BIOS ni claves**. Para PlayStation 3,
+RPCS3 solicita el firmware oficial de Sony cuando corresponde; para PS2 debes
+aportar tu propio volcado de BIOS.
 
-Instala SDL3, sin CMake:
+## Instalación rápida (Windows)
 
-```powershell
-.\scripts\setup-sdl3.ps1
-```
+Descarga el instalador `Titanyx-Setup-0.2.0.exe` desde la
+[web oficial](https://alexito-hub.github.io/titanyx/) o desde
+[GitHub Releases](https://github.com/Alexito-Hub/titanyx/releases/latest).
 
-Compila el launcher y el runner:
+## Compilar desde código fuente (Windows)
 
-```powershell
-cargo build
-```
+1. Instala el runtime SDL3, sin CMake:
 
-Abre el launcher:
+   ```powershell
+   .\scripts\setup-sdl3.ps1
+   ```
 
-```powershell
-.\target\debug\titanyx.exe
-```
+2. Compila y ejecuta las pruebas:
 
-Necesitas Rust ≥ 1.95 y las MSVC Build Tools.
+   ```powershell
+   $env:PATH = "$PWD\vendor\SDL3\lib\x64;$env:PATH"
+   cargo test --workspace
+   ```
+
+3. Genera el instalador completo (`dist\Titanyx-Setup-<versión>.exe` y
+   `dist\SHA256SUMS.txt`, requiere Inno Setup 6):
+
+   ```powershell
+   .\scripts\build-release.ps1
+   ```
+
+## Publicación automática
+
+- Cada `git push` a `main` que modifica `site/` actualiza automáticamente la web
+  en GitHub Pages mediante [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+- Cada etiqueta semántica (`git tag v0.2.0; git push origin v0.2.0`) compila el
+  workspace, ejecuta `cargo test --workspace`, empaqueta el instalador con Inno
+  Setup 6, publica `Titanyx-Setup-<versión>.exe` + `SHA256SUMS.txt` en GitHub
+  Releases y redespliega GitHub Pages mediante
+  [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 ## Documentación
 
 | Documento | Para qué |
 |---|---|
-| [AGENTS.md](AGENTS.md) | Reglas, comandos y trampas, para personas y agentes de IA |
-| [docs/HANDOFF.md](docs/HANDOFF.md) | Estado actual, problemas conocidos y tareas pendientes |
+| [AGENTS.md](AGENTS.md) | Reglas, comandos y arquitectura base |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Arquitectura completa |
-| [docs/PLUGINS.md](docs/PLUGINS.md) | Diseño de plugins y registro |
-| [registry/README.md](registry/README.md) | Publicar el registro de plugins |
+| [docs/PLUGINS.md](docs/PLUGINS.md) | Formato `.titanyx-plugin` y aislamiento |
 
 ## Licencia
 

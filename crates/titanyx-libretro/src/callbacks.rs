@@ -21,6 +21,8 @@ pub trait Frontend {
     }
 
     fn av_info_changed(&mut self, _info: &ffi::retro_system_av_info) {}
+    fn set_rotation(&mut self, _rotation: u32) {}
+    fn set_geometry(&mut self, _geometry: &ffi::retro_game_geometry) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,8 +141,11 @@ unsafe fn handle_environment(s: &mut Session, cmd: c_uint, data: *mut c_void) ->
             s.env.pixel_format = format;
             true
         }
-        RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY => {
-            unsafe { *data.cast::<*const c_char>() = s.env.system_dir.as_ptr() };
+        RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY | RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY => {
+            if !data.is_null() {
+                // SAFETY: `data` apunta a `*const c_char` según libretro.h.
+                unsafe { *data.cast::<*const c_char>() = s.env.system_dir.as_ptr() };
+            }
             true
         }
         RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY => {
@@ -195,7 +200,33 @@ unsafe fn handle_environment(s: &mut Session, cmd: c_uint, data: *mut c_void) ->
             s.frontend.av_info_changed(info);
             true
         }
-        RETRO_ENVIRONMENT_SET_GEOMETRY | RETRO_ENVIRONMENT_SET_ROTATION => true,
+        RETRO_ENVIRONMENT_SET_GEOMETRY => {
+            if !data.is_null() {
+                // SAFETY: `data` apunta a `retro_game_geometry`.
+                let geometry = unsafe { &*data.cast::<retro_game_geometry>() };
+                s.frontend.set_geometry(geometry);
+            }
+            true
+        }
+        RETRO_ENVIRONMENT_SET_ROTATION => {
+            if !data.is_null() {
+                // SAFETY: `data` apunta a `c_uint` (0=0°, 1=90° CCW, 2=180°, 3=270° CCW).
+                let rot = unsafe { *data.cast::<c_uint>() };
+                s.frontend.set_rotation(rot);
+            }
+            true
+        }
+        RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME
+        | RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS
+        | RETRO_ENVIRONMENT_SET_CONTROLLER_INFO
+        | RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO => true,
+        RETRO_ENVIRONMENT_GET_OVERSCAN => {
+            if !data.is_null() {
+                // SAFETY: `data` apunta a `bool`.
+                unsafe { *data.cast::<bool>() = false };
+            }
+            true
+        }
         RETRO_ENVIRONMENT_GET_LOG_INTERFACE => {
             // SAFETY: el núcleo pasa un `retro_log_callback` escribible.
             unsafe { (*data.cast::<retro_log_callback>()).log = crate::log::printf_for_core() };

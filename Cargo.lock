@@ -4333,7 +4333,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4350,7 +4350,9 @@ dependencies = [
  "sdl3",
  "semver",
  "serde",
+ "serde_json",
  "sevenz-rust2",
+ "sha2",
  "titanyx-installer",
  "titanyx-ipc",
  "titanyx-launcher",
@@ -4362,6 +4364,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "url",
  "walkdir 3.1.0",
  "windows-sys 0.61.2",
  "winresource",
@@ -4370,7 +4373,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-brandgen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ico",
@@ -4379,7 +4382,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sdl3",
  "titanyx-libretro",
@@ -4388,7 +4391,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-installer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "reqwest",
@@ -4404,7 +4407,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-ipc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "interprocess",
  "memmap2",
@@ -4416,13 +4419,15 @@ dependencies = [
 
 [[package]]
 name = "titanyx-launcher"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
  "directories",
  "interprocess",
+ "postcard",
  "sdl3",
  "serde",
+ "serde_json",
  "sevenz-rust2",
  "thiserror 2.0.21",
  "titanyx-installer",
@@ -4436,7 +4441,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-library"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "rusqlite",
@@ -4447,7 +4452,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-libretro"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "libloading 0.9.1",
@@ -4458,7 +4463,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-plugins"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -4475,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-runner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -4491,7 +4496,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-scraper"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "governor",
@@ -4505,7 +4510,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-testcore"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "titanyx-libretro",
 ]

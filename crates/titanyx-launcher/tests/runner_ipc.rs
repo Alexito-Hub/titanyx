@@ -67,6 +67,7 @@ fn launcher_and_runner_talk_over_ipc() {
         auto_save_on_exit: true,
         volume_pct: 100,
         muted: false,
+        core_options: Vec::new(),
     };
 
     let session = launch_runner(System::Snes, &runner, &paths, Arc::new(|| {})).unwrap();

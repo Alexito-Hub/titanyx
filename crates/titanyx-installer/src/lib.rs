@@ -31,6 +31,10 @@ pub enum Package {
     Dolphin,
     Rpcs3,
     ShadPs4,
+    /// Bases de datos oficiales (FBNeo, MAME 2003+, MAME) para auditar romsets Arcade.
+    ArcadeDats,
+    /// Firmware oficial de PS3 distribuido por Sony (`PS3UPDAT.PUP`), instalado en RPCS3.
+    Ps3Firmware,
 }
 
 impl Package {
@@ -41,13 +45,15 @@ impl Package {
             Package::Dolphin => "Dolphin".into(),
             Package::Rpcs3 => "RPCS3".into(),
             Package::ShadPs4 => "shadPS4".into(),
+            Package::ArcadeDats => "bases DAT Arcade".into(),
+            Package::Ps3Firmware => "firmware PS3".into(),
         }
     }
 
     /// Carpeta bajo `emulators/` y ejecutable principal.
     fn emulator_layout(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Package::LibretroCore(_) => None,
+            Package::LibretroCore(_) | Package::ArcadeDats | Package::Ps3Firmware => None,
             Package::Pcsx2 => Some(("pcsx2", "pcsx2-qt")),
             Package::Dolphin => Some(("dolphin", "Dolphin")),
             Package::Rpcs3 => Some(("rpcs3", "rpcs3")),
@@ -60,18 +66,34 @@ impl Package {
 pub struct InstallDirs {
     pub cores: PathBuf,
     pub emulators: PathBuf,
+    pub system: PathBuf,
 }
 
 impl InstallDirs {
     /// Ruta del núcleo o ejecutable si ya está instalado.
     pub fn installed(&self, package: Package) -> Option<PathBuf> {
-        match package.emulator_layout() {
-            None => {
-                let Package::LibretroCore(core) = package else { return None };
+        match package {
+            Package::LibretroCore(core) => {
                 let path = self.cores.join(core_filename(core));
                 path.is_file().then_some(path)
             }
-            Some((folder, exe)) => find_executable(&self.emulators.join(folder), exe),
+            Package::ArcadeDats => {
+                let dir = self.system.join("arcade-dats");
+                (dir.join("fbneo.xml").is_file()
+                    && dir.join("mame2003-plus.xml").is_file()
+                    && dir.join("mame.dat").is_file())
+                .then_some(dir)
+            }
+            Package::Ps3Firmware => {
+                let exe = self.installed(Package::Rpcs3)?;
+                let root = exe.parent()?;
+                let module_dir = root.join("dev_flash").join("vsh").join("module");
+                module_dir.is_dir().then_some(module_dir)
+            }
+            other => {
+                let (folder, exe) = other.emulator_layout()?;
+                find_executable(&self.emulators.join(folder), exe)
+            }
         }
     }
 }
@@ -144,6 +166,21 @@ pub async fn install(
     client: &reqwest::Client,
     mut progress: impl FnMut(Progress),
 ) -> Result<PathBuf, InstallError> {
+    if package == Package::ArcadeDats {
+        return install_arcade_dats(dirs, client, &mut progress).await;
+    }
+    if package == Package::Ps3Firmware {
+        return install_ps3_firmware(dirs, client, &mut progress).await;
+    }
+    install_standard(package, dirs, client, &mut progress).await
+}
+
+async fn install_standard(
+    package: Package,
+    dirs: &InstallDirs,
+    client: &reqwest::Client,
+    progress: &mut impl FnMut(Progress),
+) -> Result<PathBuf, InstallError> {
     progress(Progress::Resolving);
     let artifact = resolve(package, client).await?;
     tracing::info!(?package, url = %artifact.url, "instalando");
@@ -151,7 +188,7 @@ pub async fn install(
     let downloads = dirs.emulators.join(".downloads");
     tokio::fs::create_dir_all(&downloads).await?;
     let archive = downloads.join(&artifact.file_name);
-    let digest = download(client, &artifact.url, &archive, None, &mut progress).await?;
+    let digest = download(client, &artifact.url, &archive, None, progress).await?;
 
     progress(Progress::Verifying);
     if let Some(expected) = &artifact.sha256
@@ -202,6 +239,138 @@ pub async fn install(
     result
 }
 
+const ARCADE_DAT_SOURCES: &[(&str, &str)] = &[
+    (
+        "fbneo.xml",
+        "https://raw.githubusercontent.com/libretro/FBNeo/master/dats/FinalBurn%20Neo%20(ClrMame%20Pro%20XML,%20Arcade%20only).dat",
+    ),
+    (
+        "mame2003-plus.xml",
+        "https://raw.githubusercontent.com/libretro/mame2003-plus-libretro/master/metadata/mame2003-plus.xml",
+    ),
+    (
+        "mame.dat",
+        "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/mame/MAME.dat",
+    ),
+];
+
+async fn install_arcade_dats(
+    dirs: &InstallDirs,
+    client: &reqwest::Client,
+    progress: &mut impl FnMut(Progress),
+) -> Result<PathBuf, InstallError> {
+    let dir = dirs.system.join("arcade-dats");
+    tokio::fs::create_dir_all(&dir).await?;
+    for &(file_name, url) in ARCADE_DAT_SOURCES {
+        let target = dir.join(file_name);
+        if target.is_file() {
+            continue;
+        }
+        progress(Progress::Resolving);
+        let tmp = dir.join(format!("{file_name}.tmp"));
+        download(client, url, &tmp, None, progress).await?;
+        if target.exists() {
+            tokio::fs::remove_file(&target).await.ok();
+        }
+        tokio::fs::rename(&tmp, &target).await?;
+    }
+    // Invalidar índice compilado previo para reconstruirlo con los DAT recién bajados.
+    let _ = tokio::fs::remove_file(dir.join("index-v1.bin")).await;
+    Ok(dir)
+}
+
+const SONY_PS3_UPDATELIST: &str = "http://fus01.ps3.update.playstation.net/update/ps3/list/us/ps3-updatelist.txt";
+
+async fn install_ps3_firmware(
+    dirs: &InstallDirs,
+    client: &reqwest::Client,
+    progress: &mut impl FnMut(Progress),
+) -> Result<PathBuf, InstallError> {
+    let rpcs3_exe = match dirs.installed(Package::Rpcs3) {
+        Some(exe) => exe,
+        None => install_standard(Package::Rpcs3, dirs, client, progress).await?,
+    };
+    progress(Progress::Resolving);
+    let response = client.get(SONY_PS3_UPDATELIST).send().await?;
+    if !response.status().is_success() {
+        return Err(InstallError::Status(response.status()));
+    }
+    let list_text = response.text().await?;
+    let pup_url = parse_ps3_updatelist_url(&list_text)
+        .ok_or_else(|| InstallError::NoAsset("lista oficial de firmware PS3".into()))?;
+    tracing::info!(url = %pup_url, "descargando firmware oficial de PS3");
+
+    let downloads = dirs.emulators.join(".downloads");
+    tokio::fs::create_dir_all(&downloads).await?;
+    let pup_path = downloads.join("PS3UPDAT.PUP");
+    let _digest = download(client, &pup_url, &pup_path, None, progress).await?;
+
+    progress(Progress::Extracting);
+    let rpcs3_dir = rpcs3_exe
+        .parent()
+        .ok_or_else(|| InstallError::MissingExecutable("rpcs3".into()))?
+        .to_path_buf();
+    ensure_rpcs3_silent_gui(&rpcs3_dir);
+    let exe_clone = rpcs3_exe.clone();
+    let pup_clone = pup_path.clone();
+    let dir_clone = rpcs3_dir.clone();
+    run_blocking(move || {
+        let mut cmd = std::process::Command::new(&exe_clone);
+        cmd.args(["--no-gui", "--installfw"]).arg(&pup_clone).current_dir(&dir_clone);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let status = cmd.status()?;
+        if !status.success() {
+            return Err(InstallError::Extract(format!(
+                "RPCS3 no pudo instalar PS3UPDAT.PUP (código {status})"
+            )));
+        }
+        Ok(())
+    })
+    .await?;
+
+    tokio::fs::remove_file(&pup_path).await.ok();
+    let module_dir = rpcs3_dir.join("dev_flash").join("vsh").join("module");
+    if module_dir.is_dir() {
+        Ok(module_dir)
+    } else {
+        Err(InstallError::Extract("tras instalar PS3UPDAT.PUP no apareció dev_flash".into()))
+    }
+}
+
+pub fn parse_ps3_updatelist_url(text: &str) -> Option<String> {
+    for line in text.lines() {
+        for field in line.split(';') {
+            if let Some(url) = field.trim().strip_prefix("CDN=") {
+                let u = url.trim();
+                if u.ends_with("/PS3UPDAT.PUP") && u.contains(".ps3.update.playstation.net/") {
+                    return Some(u.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn ensure_rpcs3_silent_gui(rpcs3_dir: &Path) {
+    let gui_dir = rpcs3_dir.join("GuiConfigs");
+    if std::fs::create_dir_all(&gui_dir).is_err() {
+        return;
+    }
+    let ini = gui_dir.join("CurrentSettings.ini");
+    let mut text = std::fs::read_to_string(&ini).unwrap_or_default();
+    if !text.contains("showWelcomeScreen=") {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str("[main_window]\nshowWelcomeScreen=false\n\n[Meta]\ncheckUpdateStart=false\n");
+        let _ = std::fs::write(ini, text);
+    }
+}
+
 async fn resolve(package: Package, client: &reqwest::Client) -> Result<Artifact, InstallError> {
     match package {
         Package::LibretroCore(core) => {
@@ -219,6 +388,9 @@ async fn resolve(package: Package, client: &reqwest::Client) -> Result<Artifact,
                 .await
         }
         Package::Dolphin => dolphin_artifact(client).await,
+        Package::ArcadeDats | Package::Ps3Firmware => {
+            unreachable!("manejado directamente en install()")
+        }
     }
 }
 
@@ -444,6 +616,15 @@ mod tests {
         assert_eq!(find_executable(&root, "Dolphin"), Some(root.join(&exe)));
         assert_eq!(find_executable(&root, "rpcs3"), None);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn parses_sony_ps3_updatelist_url() {
+        let sample = "# US\nDest=84;CompatibleSystemSoftwareVersion=4.9300-;\nDest=84;ImageVersion=00010b94;SystemSoftwareVersion=4.9300;CDN=http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP;CDN_Timeout=30;\n";
+        assert_eq!(
+            parse_ps3_updatelist_url(sample).as_deref(),
+            Some("http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP")
+        );
     }
 
     #[test]

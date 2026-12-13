@@ -4,6 +4,7 @@
 //! Diseño propio de Titanyx: tarjetas oscuras con borde sutil, selectores segmentados
 //! en cápsula, interruptores animados y deslizador de volumen con degradado.
 
+use titanyx_launcher::arcade::ArcadeEngine;
 use titanyx_launcher::System;
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -11,13 +12,19 @@ use super::theme::{self, display, font};
 use crate::App;
 use crate::nav::Nav;
 use crate::settings::{AspectRatio, PerformanceProfile, Ps2Renderer, Ps2Resolution, VideoFilter};
+use crate::updater::UpdateState;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
-    #[default]
     Video,
     AudioSaves,
     ControlsBios,
+}
+
+impl Default for SettingsTab {
+    fn default() -> Self {
+        Self::Video
+    }
 }
 
 impl SettingsTab {
@@ -32,27 +39,118 @@ impl SettingsTab {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsFocus {
+    Tabs(usize),
+    Items(usize),
+}
+
+impl Default for SettingsFocus {
+    fn default() -> Self {
+        Self::Tabs(0)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SettingsView {
     pub tab: SettingsTab,
+    pub focus: SettingsFocus,
 }
 
 impl App {
     pub fn settings_screen(&mut self, ui: &mut egui::Ui, navs: &[Nav]) {
+        let mut focus_item_action: Option<isize> = None;
+        let mut scrolled_focus = false;
+        let mut trigger_reset = false;
+
+        let item_count = match self.settings_view.tab {
+            SettingsTab::Video => 9,
+            SettingsTab::AudioSaves => 3,
+            SettingsTab::ControlsBios => 4,
+        };
+
+        if let SettingsFocus::Items(i) = self.settings_view.focus
+            && i >= item_count
+        {
+            self.settings_view.focus = SettingsFocus::Items(item_count.saturating_sub(1));
+        }
+
         for nav in navs {
-            match nav {
-                Nav::Back => return self.go_back_from_settings(),
-                Nav::Left => {
+            match (self.settings_view.focus, nav) {
+                (_, Nav::PrevTab) => {
                     let idx = SettingsTab::ALL.iter().position(|&t| t == self.settings_view.tab).unwrap_or(0);
-                    self.settings_view.tab = SettingsTab::ALL[idx.saturating_sub(1)];
+                    let next = idx.saturating_sub(1);
+                    self.settings_view.tab = SettingsTab::ALL[next];
+                    self.settings_view.focus = SettingsFocus::Tabs(next);
+                    scrolled_focus = true;
                 }
-                Nav::Right => {
+                (_, Nav::NextTab) => {
                     let idx = SettingsTab::ALL.iter().position(|&t| t == self.settings_view.tab).unwrap_or(0);
-                    self.settings_view.tab = SettingsTab::ALL[(idx + 1).min(SettingsTab::ALL.len() - 1)];
+                    let next = (idx + 1).min(SettingsTab::ALL.len() - 1);
+                    self.settings_view.tab = SettingsTab::ALL[next];
+                    self.settings_view.focus = SettingsFocus::Tabs(next);
+                    scrolled_focus = true;
                 }
+                (SettingsFocus::Tabs(_), Nav::Back) => return self.go_back_from_settings(),
+                (SettingsFocus::Items(_), Nav::Back) => {
+                    let tab_idx = SettingsTab::ALL.iter().position(|&t| t == self.settings_view.tab).unwrap_or(0);
+                    self.settings_view.focus = SettingsFocus::Tabs(tab_idx);
+                }
+                (SettingsFocus::Tabs(i), Nav::Left) => {
+                    let next = i.saturating_sub(1);
+                    self.settings_view.focus = SettingsFocus::Tabs(next);
+                    if let Some(&tab) = SettingsTab::ALL.get(next) {
+                        self.settings_view.tab = tab;
+                    }
+                }
+                (SettingsFocus::Tabs(i), Nav::Right) => {
+                    let next = (i + 1).min(3);
+                    self.settings_view.focus = SettingsFocus::Tabs(next);
+                    if let Some(&tab) = SettingsTab::ALL.get(next) {
+                        self.settings_view.tab = tab;
+                    }
+                }
+                (SettingsFocus::Tabs(_), Nav::Down) => {
+                    self.settings_view.focus = SettingsFocus::Items(0);
+                    scrolled_focus = true;
+                }
+                (SettingsFocus::Tabs(3), Nav::Confirm) => {
+                    trigger_reset = true;
+                }
+                (SettingsFocus::Tabs(i), Nav::Confirm) => {
+                    if let Some(&tab) = SettingsTab::ALL.get(i) {
+                        self.settings_view.tab = tab;
+                    }
+                    self.settings_view.focus = SettingsFocus::Items(0);
+                    scrolled_focus = true;
+                }
+                (SettingsFocus::Items(0), Nav::Up) => {
+                    let tab_idx = SettingsTab::ALL.iter().position(|&t| t == self.settings_view.tab).unwrap_or(0);
+                    self.settings_view.focus = SettingsFocus::Tabs(tab_idx);
+                }
+                (SettingsFocus::Items(i), Nav::Up) => {
+                    self.settings_view.focus = SettingsFocus::Items(i.saturating_sub(1));
+                    scrolled_focus = true;
+                }
+                (SettingsFocus::Items(i), Nav::Down) => {
+                    self.settings_view.focus = SettingsFocus::Items((i + 1).min(item_count - 1));
+                    scrolled_focus = true;
+                }
+                (SettingsFocus::Items(_), Nav::Left) => focus_item_action = Some(-1),
+                (SettingsFocus::Items(_), Nav::Right) => focus_item_action = Some(1),
+                (SettingsFocus::Items(_), Nav::Confirm) => focus_item_action = Some(0),
                 _ => {}
             }
         }
+
+        let focused_item = match self.settings_view.focus {
+            SettingsFocus::Items(i) => Some(i),
+            SettingsFocus::Tabs(_) => None,
+        };
+        let focused_tab_btn = match self.settings_view.focus {
+            SettingsFocus::Tabs(i) => Some(i),
+            SettingsFocus::Items(_) => None,
+        };
 
         let area = ui.max_rect();
         let time = ui.input(|i| i.time);
@@ -81,7 +179,7 @@ impl App {
         // Pestañas superiores.
         let mut tx = area.left() + 56.0;
         let tab_y = area.top() + 104.0;
-        for tab in SettingsTab::ALL {
+        for (idx, tab) in SettingsTab::ALL.into_iter().enumerate() {
             let label = tab.label();
             let w = (label.chars().count() as f32 * 8.4 + 34.0).max(160.0);
             let rect = Rect::from_min_size(Pos2::new(tx, tab_y), Vec2::new(w, 38.0));
@@ -89,10 +187,15 @@ impl App {
             let active = self.settings_view.tab == tab;
             let t = ui.ctx().animate_bool_with_time(resp.id, active, 0.15);
             painter.rect_filled(rect, 19, theme::lerp_color(theme::surface(), theme::accent(), t * 0.9));
+            let stroke = if focused_tab_btn == Some(idx) {
+                Stroke::new(2.0, theme::accent())
+            } else {
+                Stroke::new(1.0, theme::lerp_color(theme::line(), theme::accent(), t))
+            };
             painter.rect_stroke(
                 rect,
                 19,
-                Stroke::new(1.0, theme::lerp_color(theme::line(), theme::accent(), t)),
+                stroke,
                 egui::StrokeKind::Inside,
             );
             painter.text(
@@ -104,13 +207,14 @@ impl App {
             );
             if resp.clicked() {
                 self.settings_view.tab = tab;
+                self.settings_view.focus = SettingsFocus::Tabs(idx);
             }
             tx += w + 10.0;
         }
 
         // Botón «Restablecer predeterminados» a la derecha de las pestañas.
         let reset_rect = Rect::from_min_size(Pos2::new(area.right() - 56.0 - 210.0, tab_y), Vec2::new(210.0, 38.0));
-        if quiet_pill(ui, &painter, reset_rect, "Restablecer óptimos", egui::Id::unique("settings-reset-btn")) {
+        if quiet_pill(ui, &painter, reset_rect, "Restablecer óptimos", egui::Id::unique("settings-reset-btn")) || trigger_reset {
             let theme_keep = self.settings.active_theme.clone();
             let mut defaults = crate::settings::Settings::default();
             defaults.active_theme = theme_keep;
@@ -129,6 +233,9 @@ impl App {
             self.settings.save();
             self.status = "Ajustes restablecidos al perfil óptimo (Equilibrado HD)".to_owned();
         }
+        if focused_tab_btn == Some(3) {
+            painter.rect_stroke(reset_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+        }
 
         let body = Rect::from_min_max(
             Pos2::new(area.left() + 56.0, tab_y + 56.0),
@@ -140,9 +247,9 @@ impl App {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(body.width() - 8.0);
                 match self.settings_view.tab {
-                    SettingsTab::Video => changed |= self.settings_tab_video(ui),
-                    SettingsTab::AudioSaves => changed |= self.settings_tab_audio_saves(ui),
-                    SettingsTab::ControlsBios => self.settings_tab_controls_bios(ui),
+                    SettingsTab::Video => changed |= self.settings_tab_video(ui, focused_item, focus_item_action, scrolled_focus),
+                    SettingsTab::AudioSaves => changed |= self.settings_tab_audio_saves(ui, focused_item, focus_item_action, scrolled_focus),
+                    SettingsTab::ControlsBios => self.settings_tab_controls_bios(ui, focused_item, focus_item_action, scrolled_focus),
                 }
                 ui.add_space(16.0);
             });
@@ -153,7 +260,13 @@ impl App {
         }
     }
 
-    fn settings_tab_video(&mut self, ui: &mut egui::Ui) -> bool {
+    fn settings_tab_video(
+        &mut self,
+        ui: &mut egui::Ui,
+        focused_item: Option<usize>,
+        nav_delta: Option<isize>,
+        scrolled: bool,
+    ) -> bool {
         let mut changed = false;
 
         // Tarjeta 1: Perfil de rendimiento + detección automática de hardware.
@@ -176,11 +289,13 @@ impl App {
                 if auto_active { "Modo automático activo" } else { "Ajustar a este equipo" },
                 !auto_active,
                 egui::Id::unique("hw-auto-btn"),
-            ) {
+            ) || (focused_item == Some(0) && nav_delta == Some(0))
+            {
                 self.settings.performance_profile = PerformanceProfile::Auto;
                 self.settings.ps2_resolution = Ps2Resolution::FollowProfile;
                 changed = true;
             }
+            mark_focus(ui, hw_rect, focused_item == Some(0), scrolled, 14.0);
 
             let hw_text = format!(
                 "Equipo detectado: {}  ·  Sugerido: {}",
@@ -192,13 +307,25 @@ impl App {
 
             ui.add_space(12.0);
             let active = self.settings.performance_profile;
-            if let Some(next) = segmented_row(
+            if focused_item == Some(1)
+                && let Some(delta) = nav_delta
+            {
+                let next = cycle_slice(&PerformanceProfile::ALL, active, if delta == 0 { 1 } else { delta });
+                if next != active {
+                    self.settings.performance_profile = next;
+                    self.settings.ps2_resolution = Ps2Resolution::FollowProfile;
+                    changed = true;
+                }
+            }
+            let (picked, rect) = segmented_row(
                 ui,
                 "perf-profile",
                 &PerformanceProfile::ALL,
                 active,
                 PerformanceProfile::label,
-            ) {
+            );
+            mark_focus(ui, rect, focused_item == Some(1), scrolled, 20.0);
+            if let Some(next) = picked {
                 self.settings.performance_profile = next;
                 self.settings.ps2_resolution = Ps2Resolution::FollowProfile;
                 changed = true;
@@ -218,32 +345,66 @@ impl App {
         // Tarjeta 2: Imagen y pantalla (para todos los sistemas).
         settings_card(ui, "Imagen y pantalla", "Se aplica al instante en los juegos integrados de Titanyx.", |ui| {
             setting_label(ui, "Relación de aspecto");
-            if let Some(next) = segmented_row(ui, "aspect-full", &AspectRatio::ALL, self.settings.aspect_ratio, AspectRatio::label) {
+            if focused_item == Some(2)
+                && let Some(delta) = nav_delta
+            {
+                let next = cycle_slice(&AspectRatio::ALL, self.settings.aspect_ratio, if delta == 0 { 1 } else { delta });
+                if next != self.settings.aspect_ratio {
+                    self.settings.aspect_ratio = next;
+                    changed = true;
+                }
+            }
+            let (picked, rect) = segmented_row(ui, "aspect-full", &AspectRatio::ALL, self.settings.aspect_ratio, AspectRatio::label);
+            mark_focus(ui, rect, focused_item == Some(2), scrolled, 20.0);
+            if let Some(next) = picked {
                 self.settings.aspect_ratio = next;
                 changed = true;
             }
             ui.add_space(12.0);
             setting_label(ui, "Filtro de imagen (PS1, Arcade, NES, SNES, GBA)");
-            if let Some(next) = segmented_row(ui, "filter-full", &VideoFilter::ALL, self.settings.video_filter, VideoFilter::label) {
+            if focused_item == Some(3)
+                && let Some(delta) = nav_delta
+            {
+                let next = cycle_slice(&VideoFilter::ALL, self.settings.video_filter, if delta == 0 { 1 } else { delta });
+                if next != self.settings.video_filter {
+                    self.settings.video_filter = next;
+                    changed = true;
+                }
+            }
+            let (picked, rect) = segmented_row(ui, "filter-full", &VideoFilter::ALL, self.settings.video_filter, VideoFilter::label);
+            mark_focus(ui, rect, focused_item == Some(3), scrolled, 20.0);
+            if let Some(next) = picked {
                 self.settings.video_filter = next;
                 changed = true;
             }
             ui.add_space(12.0);
+            if focused_item == Some(4) && nav_delta.is_some() {
+                self.settings.vsync = !self.settings.vsync;
+                changed = true;
+            }
             if toggle_row(
                 ui,
                 "Sincronización vertical (VSync)",
                 "Evita cortes horizontales en la imagen manteniendo fluidez constante.",
                 &mut self.settings.vsync,
+                focused_item == Some(4),
+                scrolled,
                 "toggle-vsync-full",
             ) {
                 changed = true;
             }
             ui.add_space(8.0);
+            if focused_item == Some(5) && nav_delta.is_some() {
+                self.settings.show_fps = !self.settings.show_fps;
+                changed = true;
+            }
             if toggle_row(
                 ui,
                 "Mostrar contador de FPS en la barra superior",
                 "Muestra el rendimiento en vivo junto al nombre del juego.",
                 &mut self.settings.show_fps,
+                focused_item == Some(5),
+                scrolled,
                 "toggle-fps-full",
             ) {
                 changed = true;
@@ -255,22 +416,50 @@ impl App {
         // Tarjeta 3: Gráficos 3D de alta definición (nativo de Titanyx).
         settings_card(ui, "Gráficos 3D en alta definición", "Optimizado automáticamente para el mejor balance entre fluidez y nitidez.", |ui| {
             setting_label(ui, "Resolución interna 3D");
-            if let Some(next) = segmented_row(ui, "ps2-res-full", &Ps2Resolution::ALL, self.settings.ps2_resolution, Ps2Resolution::label) {
+            if focused_item == Some(6)
+                && let Some(delta) = nav_delta
+            {
+                let next = cycle_slice(&Ps2Resolution::ALL, self.settings.ps2_resolution, if delta == 0 { 1 } else { delta });
+                if next != self.settings.ps2_resolution {
+                    self.settings.ps2_resolution = next;
+                    changed = true;
+                }
+            }
+            let (picked, rect) = segmented_row(ui, "ps2-res-full", &Ps2Resolution::ALL, self.settings.ps2_resolution, Ps2Resolution::label);
+            mark_focus(ui, rect, focused_item == Some(6), scrolled, 20.0);
+            if let Some(next) = picked {
                 self.settings.ps2_resolution = next;
                 changed = true;
             }
             ui.add_space(12.0);
             setting_label(ui, "Motor de aceleración GPU");
-            if let Some(next) = segmented_row(ui, "ps2-gpu-full", &Ps2Renderer::ALL, self.settings.ps2_renderer, Ps2Renderer::label) {
+            if focused_item == Some(7)
+                && let Some(delta) = nav_delta
+            {
+                let next = cycle_slice(&Ps2Renderer::ALL, self.settings.ps2_renderer, if delta == 0 { 1 } else { delta });
+                if next != self.settings.ps2_renderer {
+                    self.settings.ps2_renderer = next;
+                    changed = true;
+                }
+            }
+            let (picked, rect) = segmented_row(ui, "ps2-gpu-full", &Ps2Renderer::ALL, self.settings.ps2_renderer, Ps2Renderer::label);
+            mark_focus(ui, rect, focused_item == Some(7), scrolled, 20.0);
+            if let Some(next) = picked {
                 self.settings.ps2_renderer = next;
                 changed = true;
             }
             ui.add_space(12.0);
+            if focused_item == Some(8) && nav_delta.is_some() {
+                self.settings.ps2_widescreen_patches = !self.settings.ps2_widescreen_patches;
+                changed = true;
+            }
             if toggle_row(
                 ui,
                 "Parches panorámicos 16:9",
                 "Adapta juegos clásicos 3D a pantalla ancha sin estirar la imagen.",
                 &mut self.settings.ps2_widescreen_patches,
+                focused_item == Some(8),
+                scrolled,
                 "toggle-ps2-wide-full",
             ) {
                 changed = true;
@@ -280,17 +469,29 @@ impl App {
         changed
     }
 
-    fn settings_tab_audio_saves(&mut self, ui: &mut egui::Ui) -> bool {
+    fn settings_tab_audio_saves(
+        &mut self,
+        ui: &mut egui::Ui,
+        focused_item: Option<usize>,
+        nav_delta: Option<isize>,
+        scrolled: bool,
+    ) -> bool {
         let mut changed = false;
 
         settings_card(ui, "Idioma predeterminado", "Los juegos compatibles multi-idioma arrancarán automáticamente en este idioma.", |ui| {
-            if let Some(next) = segmented_row(
+            if focused_item == Some(0) && nav_delta.is_some() {
+                self.settings.language_spanish = !self.settings.language_spanish;
+                changed = true;
+            }
+            let (picked, rect) = segmented_row(
                 ui,
                 "lang-full",
                 &[true, false],
                 self.settings.language_spanish,
                 |es| if es { "Español (predeterminado)" } else { "Inglés" },
-            ) {
+            );
+            mark_focus(ui, rect, focused_item == Some(0), scrolled, 20.0);
+            if let Some(next) = picked {
                 self.settings.language_spanish = next;
                 changed = true;
             }
@@ -299,7 +500,25 @@ impl App {
         ui.add_space(14.0);
 
         settings_card(ui, "Audio", "Control de volumen maestro para las partidas.", |ui| {
-            if volume_slider_row(ui, &mut self.settings.volume, &mut self.settings.muted, "vol-full") {
+            if focused_item == Some(1)
+                && let Some(delta) = nav_delta
+            {
+                match delta {
+                    0 => {
+                        self.settings.muted = !self.settings.muted;
+                        changed = true;
+                    }
+                    d => {
+                        let next = (i16::from(self.settings.volume) + (d as i16) * 5).clamp(0, 100) as u8;
+                        self.settings.volume = next;
+                        if next > 0 {
+                            self.settings.muted = false;
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            if volume_slider_row(ui, &mut self.settings.volume, &mut self.settings.muted, focused_item == Some(1), scrolled, "vol-full") {
                 changed = true;
             }
         });
@@ -307,11 +526,17 @@ impl App {
         ui.add_space(14.0);
 
         settings_card(ui, "Progreso y partidas guardadas", "La RAM vuelve a 0 al cerrar cada juego; solo se guarda el progreso en disco.", |ui| {
+            if focused_item == Some(2) && nav_delta.is_some() {
+                self.settings.auto_save_on_exit = !self.settings.auto_save_on_exit;
+                changed = true;
+            }
             if toggle_row(
                 ui,
                 "Autoguardar al salir (botón «Continuar»)",
                 "Guarda tu posición exacta al cerrar una partida para retomarla al instante en todas las consolas.",
                 &mut self.settings.auto_save_on_exit,
+                focused_item == Some(2),
+                scrolled,
                 "toggle-autosave-full",
             ) {
                 changed = true;
@@ -327,7 +552,68 @@ impl App {
         changed
     }
 
-    fn settings_tab_controls_bios(&mut self, ui: &mut egui::Ui) {
+    fn settings_tab_controls_bios(
+        &mut self,
+        ui: &mut egui::Ui,
+        focused_item: Option<usize>,
+        nav_delta: Option<isize>,
+        scrolled: bool,
+    ) {
+        let upd_state = self.updater.state();
+        let (upd_ok, upd_status, upd_btn_label, upd_primary, is_install_action) = match &upd_state {
+            UpdateState::Idle => (true, format!("Versión instalada v{}", crate::updater::CURRENT_VERSION), "Buscar actualizaciones", false, false),
+            UpdateState::Checking => (true, "Buscando nuevas versiones en GitHub…".to_owned(), "Buscando…", false, false),
+            UpdateState::UpToDate => (true, format!("Titanyx v{} está al día", crate::updater::CURRENT_VERSION), "Buscar de nuevo", false, false),
+            UpdateState::Available(info) => (
+                false,
+                format!("Nueva versión v{} disponible", info.version),
+                "Actualizar ahora",
+                true,
+                true,
+            ),
+            UpdateState::Downloading { version, done, total } => {
+                let pct = match total {
+                    Some(t) if *t > 0 => format!(" {}%", (*done * 100 / *t).min(100)),
+                    _ => String::new(),
+                };
+                (true, format!("Descargando Titanyx v{version}{pct}…"), "Descargando…", false, false)
+            }
+            UpdateState::Installing { version } => (true, format!("Aplicando Titanyx v{version}…"), "Reiniciando…", false, false),
+            UpdateState::Failed(err) => (false, err.clone(), "Reintentar", true, false),
+        };
+        let mut trigger_update = focused_item == Some(0) && nav_delta == Some(0);
+        settings_card(
+            ui,
+            "Actualizaciones de Titanyx",
+            "Descarga e instala nuevas versiones desde GitHub sin perder tus juegos, partidas ni ajustes.",
+            |ui| {
+                let mut clicked = false;
+                bios_status_row(
+                    ui,
+                    &format!("Titanyx v{}", crate::updater::CURRENT_VERSION),
+                    upd_ok,
+                    &upd_status,
+                    &upd_status,
+                    focused_item == Some(0),
+                    scrolled,
+                    Some((upd_btn_label, upd_primary, &mut clicked)),
+                );
+                if clicked {
+                    trigger_update = true;
+                }
+            },
+        );
+        if trigger_update {
+            if is_install_action {
+                self.updater.start_download_and_install();
+                self.status = "Descargando actualización de Titanyx…".to_owned();
+            } else if !matches!(upd_state, UpdateState::Checking | UpdateState::Downloading { .. } | UpdateState::Installing { .. }) {
+                self.updater.check_now();
+            }
+        }
+
+        ui.add_space(14.0);
+
         settings_card(ui, "Mandos y teclado", "Los mandos Xbox, PlayStation, Switch y genéricos se configuran solos al conectarlos.", |ui| {
             let pads = self.gamepad.connected();
             let status = match pads {
@@ -365,19 +651,126 @@ impl App {
         let neogeo_ok = self.paths.system_dir.join("fbneo").join("neogeo.zip").is_file()
             || self.paths.system_dir.join("neogeo.zip").is_file();
         let gba_ok = self.paths.system_dir.join("gba_bios.bin").is_file();
+        let arcade_cores_ready = ArcadeEngine::EXPLICIT
+            .iter()
+            .filter(|&&e| self.arcade_core_installed(e))
+            .count();
+        let dats_ok = self.arcade_dats_loaded();
+        let arcade_engines_ok = arcade_cores_ready == ArcadeEngine::EXPLICIT.len() && dats_ok;
+        let ps3_fw_ok = self.has_ps3_firmware();
+        let ps4_mods = self.ps4_sys_modules_status();
+        let ps4_ok = ps4_mods.present.len() == titanyx_launcher::shadps4::RECOMMENDED_SYS_MODULES.len();
 
         let mut load_ps2_bios = false;
-        settings_card(ui, "Estado de BIOS de consolas", "Titanyx mantiene las copias necesarias protegidas internamente.", |ui| {
-            bios_status_row(ui, "PlayStation 2", ps2_ok, "Lista para jugar", "Falta BIOS (cárgala aquí)", Some(&mut load_ps2_bios));
-            ui.add_space(6.0);
-            bios_status_row(ui, "PlayStation 1", ps1_ok, "BIOS oficial instalada", "Usando BIOS HLE integrada", None);
-            ui.add_space(6.0);
-            bios_status_row(ui, "Arcade Neo Geo", neogeo_ok, "neogeo.zip listo", "Se instala al descargar un juego Neo Geo", None);
-            ui.add_space(6.0);
-            bios_status_row(ui, "Game Boy Advance", gba_ok, "gba_bios.bin listo", "Usando BIOS HLE integrada", None);
-        });
+        let mut install_ps3_fw = false;
+        let mut install_ps3_pkg = false;
+        let mut load_ps4_mods = false;
+        let arcade_ok_txt = if dats_ok {
+            format!("{arcade_cores_ready}/3 núcleos · DATs listos")
+        } else {
+            format!("{arcade_cores_ready}/3 núcleos · DATs pendientes")
+        };
+        let ps4_status_txt = if ps4_ok {
+            format!("{} módulos .sprx listos", ps4_mods.total_sprx)
+        } else if ps4_mods.total_sprx > 0 {
+            format!(
+                "{}/{} recomendados",
+                ps4_mods.present.len(),
+                titanyx_launcher::shadps4::RECOMMENDED_SYS_MODULES.len()
+            )
+        } else {
+            "Sin módulos LLE (opcional)".to_owned()
+        };
+
+        settings_card(
+            ui,
+            "Estado de motores, BIOS y firmware",
+            "Titanyx mantiene las copias necesarias protegidas internamente.",
+            |ui| {
+                let mut f1 = false;
+                let mut f2 = false;
+                let mut f3 = false;
+                bios_status_row(
+                    ui,
+                    "Arcade (FBNeo / MAME)",
+                    arcade_engines_ok,
+                    &arcade_ok_txt,
+                    &arcade_ok_txt,
+                    false,
+                    false,
+                    None,
+                );
+                ui.add_space(6.0);
+                bios_status_row(ui, "Arcade Neo Geo", neogeo_ok, "neogeo.zip listo", "Se instala al cargar neogeo.zip o romset", false, false, None);
+                ui.add_space(6.0);
+                bios_status_row(
+                    ui,
+                    "PlayStation 3",
+                    ps3_fw_ok,
+                    "Firmware oficial instalado",
+                    "Falta firmware PS3UPDAT.PUP",
+                    focused_item == Some(1),
+                    scrolled,
+                    if ps3_fw_ok {
+                        Some(("+ PKG / RAP", false, &mut f1))
+                    } else {
+                        Some(("Instalar firmware", true, &mut f1))
+                    },
+                );
+                if f1 || (focused_item == Some(1) && nav_delta == Some(0)) {
+                    if ps3_fw_ok {
+                        install_ps3_pkg = true;
+                    } else {
+                        install_ps3_fw = true;
+                    }
+                }
+                ui.add_space(6.0);
+                bios_status_row(
+                    ui,
+                    "PlayStation 4",
+                    ps4_ok,
+                    &ps4_status_txt,
+                    &ps4_status_txt,
+                    focused_item == Some(2),
+                    scrolled,
+                    Some(("+ Módulos .sprx", !ps4_ok, &mut f2)),
+                );
+                if f2 || (focused_item == Some(2) && nav_delta == Some(0)) {
+                    load_ps4_mods = true;
+                }
+                ui.add_space(6.0);
+                bios_status_row(
+                    ui,
+                    "PlayStation 2",
+                    ps2_ok,
+                    "Lista para jugar",
+                    "Falta BIOS (cárgala aquí)",
+                    focused_item == Some(3),
+                    scrolled,
+                    (!ps2_ok).then_some(("+ Cargar BIOS", true, &mut f3)),
+                );
+                if f3 || (focused_item == Some(3) && nav_delta == Some(0)) {
+                    if !ps2_ok {
+                        load_ps2_bios = true;
+                    }
+                }
+                ui.add_space(6.0);
+                bios_status_row(ui, "PlayStation 1", ps1_ok, "BIOS oficial instalada", "Usando BIOS HLE integrada", false, false, None);
+                ui.add_space(6.0);
+                bios_status_row(ui, "Game Boy Advance", gba_ok, "gba_bios.bin listo", "Usando BIOS HLE integrada", false, false, None);
+            },
+        );
         if load_ps2_bios {
             self.install_ps2_bios_dialog();
+        }
+        if install_ps3_fw {
+            self.install_ps3_firmware();
+        }
+        if install_ps3_pkg {
+            self.install_ps3_pkg_rap_dialog();
+        }
+        if load_ps4_mods {
+            self.install_ps4_modules_dialog();
         }
     }
 
@@ -389,13 +782,23 @@ impl App {
         painter.line_segment([rect.left_top(), rect.left_bottom()], Stroke::new(1.0, theme::line()));
 
         let system = self.playing.as_ref().map_or(System::Ps1, |p| p.system);
+        let is_arcade = system == System::Arcade;
         let is_ps2 = system == System::Ps2;
+        let is_ps3_or_ps4 = matches!(system, System::Ps3 | System::Ps4);
         let is_libretro = self.session.as_ref().is_some_and(|s| s.is_embedded_shm());
         let needs_restart = self.playing.as_ref().is_some_and(|p| p.needs_engine_restart);
+        let playing_game_id = self.playing.as_ref().map(|p| p.game.id);
+        let current_arcade_pref = self
+            .playing
+            .as_ref()
+            .and_then(|p| p.game.preferred_core.as_deref())
+            .map(ArcadeEngine::from_id)
+            .unwrap_or(ArcadeEngine::Auto);
 
         let inner = rect.shrink2(Vec2::new(18.0, 16.0));
         let mut changed = false;
-        let mut ps2_changed = false;
+        let mut engine_changed = false;
+        let mut arcade_pick: Option<(i64, ArcadeEngine)> = None;
         let mut close_drawer = false;
         let mut restart_game = false;
         let mut exit_game = false;
@@ -415,10 +818,10 @@ impl App {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 // Audio (en vivo para libretro).
                 setting_label(ui, "Volumen");
-                if volume_slider_row(ui, &mut self.settings.volume, &mut self.settings.muted, "vol-drawer") {
+                if volume_slider_row(ui, &mut self.settings.volume, &mut self.settings.muted, false, false, "vol-drawer") {
                     changed = true;
-                    if is_ps2 {
-                        ps2_changed = true;
+                    if is_ps2 || is_ps3_or_ps4 {
+                        engine_changed = true;
                     }
                 }
                 ui.add_space(12.0);
@@ -428,24 +831,41 @@ impl App {
                 if let Some(next) = segmented_grid_2(ui, "aspect-drawer", &AspectRatio::ALL, self.settings.aspect_ratio, AspectRatio::label) {
                     self.settings.aspect_ratio = next;
                     changed = true;
-                    if is_ps2 {
-                        ps2_changed = true;
+                    if is_ps2 || is_ps3_or_ps4 {
+                        engine_changed = true;
                     }
                 }
                 ui.add_space(12.0);
 
                 if is_libretro {
                     setting_label(ui, "Filtro de imagen");
-                    if let Some(next) = segmented_row(ui, "filter-drawer", &VideoFilter::ALL, self.settings.video_filter, VideoFilter::label) {
+                    if let (Some(next), _) = segmented_row(ui, "filter-drawer", &VideoFilter::ALL, self.settings.video_filter, VideoFilter::label) {
                         self.settings.video_filter = next;
                         changed = true;
                     }
                     ui.add_space(12.0);
+                    if is_arcade {
+                        setting_label(ui, "Motor Arcade");
+                        if let Some(next) = segmented_grid_2(
+                            ui,
+                            "arcade-eng-drawer",
+                            &ArcadeEngine::ALL,
+                            current_arcade_pref,
+                            ArcadeEngine::label,
+                        ) && let Some(gid) = playing_game_id
+                        {
+                            arcade_pick = Some((gid, next));
+                            engine_changed = true;
+                        }
+                        ui.add_space(12.0);
+                    }
                     if toggle_row(
                         ui,
                         "Autoguardar al salir",
                         "Guarda la posición para «Continuar».",
                         &mut self.settings.auto_save_on_exit,
+                        false,
+                        false,
                         "toggle-autosave-drawer",
                     ) {
                         changed = true;
@@ -456,10 +876,28 @@ impl App {
                         "Mostrar FPS",
                         "Indicador en la barra superior.",
                         &mut self.settings.show_fps,
+                        false,
+                        false,
                         "toggle-fps-drawer",
                     ) {
                         changed = true;
                     }
+                }
+
+                if is_ps3_or_ps4 {
+                    setting_label(ui, "Perfil de rendimiento");
+                    if let Some(next) = segmented_grid_2(
+                        ui,
+                        "perf-ps34-drawer",
+                        &PerformanceProfile::ALL,
+                        self.settings.performance_profile,
+                        PerformanceProfile::short_label,
+                    ) {
+                        self.settings.performance_profile = next;
+                        changed = true;
+                        engine_changed = true;
+                    }
+                    ui.add_space(8.0);
                 }
 
                 if is_ps2 {
@@ -474,7 +912,7 @@ impl App {
                         self.settings.performance_profile = next;
                         self.settings.ps2_resolution = Ps2Resolution::FollowProfile;
                         changed = true;
-                        ps2_changed = true;
+                        engine_changed = true;
                     }
                     ui.add_space(12.0);
 
@@ -488,7 +926,7 @@ impl App {
                     ) {
                         self.settings.ps2_resolution = next;
                         changed = true;
-                        ps2_changed = true;
+                        engine_changed = true;
                     }
                     ui.add_space(10.0);
                     if toggle_row(
@@ -496,10 +934,12 @@ impl App {
                         "Panorámico 16:9",
                         "Adapta la imagen a pantalla ancha.",
                         &mut self.settings.ps2_widescreen_patches,
+                        false,
+                        false,
                         "toggle-wide-drawer",
                     ) {
                         changed = true;
-                        ps2_changed = true;
+                        engine_changed = true;
                     }
                     ui.add_space(8.0);
                     if toggle_row(
@@ -507,19 +947,21 @@ impl App {
                         "Autoguardar al salir",
                         "Guarda la posición para «Continuar».",
                         &mut self.settings.auto_save_on_exit,
+                        false,
+                        false,
                         "toggle-autosave-ps2-drawer",
                     ) {
                         changed = true;
-                        ps2_changed = true;
+                        engine_changed = true;
                     }
+                }
 
-                    if needs_restart || ps2_changed {
-                        ui.add_space(12.0);
-                        let (btn_r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::hover());
-                        let p = ui.painter().clone();
-                        if accent_pill(ui, &p, btn_r, "Aplicar y reiniciar juego", true, egui::Id::unique("ps2-apply-restart")) {
-                            restart_game = true;
-                        }
+                if needs_restart || engine_changed {
+                    ui.add_space(12.0);
+                    let (btn_r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::hover());
+                    let p = ui.painter().clone();
+                    if accent_pill(ui, &p, btn_r, "Aplicar y reiniciar juego", true, egui::Id::unique("engine-apply-restart")) {
+                        restart_game = true;
                     }
                 }
 
@@ -533,13 +975,16 @@ impl App {
             });
         });
 
+        if let Some((gid, engine)) = arcade_pick {
+            self.set_game_preferred_core(gid, engine);
+        }
         if changed {
             self.settings.save();
-            if ps2_changed
-                && let Some(p) = self.playing.as_mut()
-            {
-                p.needs_engine_restart = true;
-            }
+        }
+        if engine_changed
+            && let Some(p) = self.playing.as_mut()
+        {
+            p.needs_engine_restart = true;
         }
         if close_drawer
             && let Some(p) = self.playing.as_mut()
@@ -575,13 +1020,38 @@ fn setting_label(ui: &mut egui::Ui, label: &str) {
     ui.add_space(6.0);
 }
 
+fn cycle_slice<T: Copy + PartialEq>(items: &[T], current: T, delta: isize) -> T {
+    if items.is_empty() {
+        return current;
+    }
+    let idx = items.iter().position(|&x| x == current).unwrap_or(0) as isize;
+    let len = items.len() as isize;
+    let next = (idx + delta).rem_euclid(len) as usize;
+    items[next]
+}
+
+fn mark_focus(ui: &mut egui::Ui, rect: Rect, focused: bool, scroll_to: bool, radius: f32) {
+    if !focused {
+        return;
+    }
+    if scroll_to {
+        ui.scroll_to_rect(rect.expand(14.0), Some(egui::Align::Center));
+    }
+    ui.painter().rect_stroke(
+        rect.expand(2.0),
+        radius,
+        Stroke::new(2.0, theme::accent()),
+        egui::StrokeKind::Outside,
+    );
+}
+
 fn segmented_row<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     id_salt: &str,
     options: &[T],
     active: T,
     label: impl Fn(T) -> &'static str,
-) -> Option<T> {
+) -> (Option<T>, Rect) {
     let mut picked = None;
     let total_w = ui.available_width();
     let (container, _) = ui.allocate_exact_size(Vec2::new(total_w, 40.0), Sense::hover());
@@ -616,7 +1086,7 @@ fn segmented_row<T: Copy + PartialEq>(
             picked = Some(opt);
         }
     }
-    picked
+    (picked, container)
 }
 
 fn segmented_grid_2<T: Copy + PartialEq>(
@@ -659,7 +1129,15 @@ fn segmented_grid_2<T: Copy + PartialEq>(
     picked
 }
 
-fn toggle_row(ui: &mut egui::Ui, title: &str, subtitle: &str, value: &mut bool, id_salt: &str) -> bool {
+fn toggle_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: &str,
+    value: &mut bool,
+    focused: bool,
+    scrolled: bool,
+    id_salt: &str,
+) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 50.0), Sense::click());
     let p = ui.painter();
     let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
@@ -677,6 +1155,7 @@ fn toggle_row(ui: &mut egui::Ui, title: &str, subtitle: &str, value: &mut bool, 
     let s = theme::elide(p, subtitle, &font(12.0), max_w);
     p.text(Pos2::new(rect.left() + 14.0, rect.top() + 17.0), Align2::LEFT_CENTER, t, font(14.0), theme::text());
     p.text(Pos2::new(rect.left() + 14.0, rect.bottom() - 15.0), Align2::LEFT_CENTER, s, font(12.0), theme::muted());
+    mark_focus(ui, rect, focused, scrolled, 14.0);
 
     if resp.clicked() {
         *value = !*value;
@@ -686,7 +1165,14 @@ fn toggle_row(ui: &mut egui::Ui, title: &str, subtitle: &str, value: &mut bool, 
     }
 }
 
-fn volume_slider_row(ui: &mut egui::Ui, volume: &mut u8, muted: &mut bool, id_salt: &str) -> bool {
+fn volume_slider_row(
+    ui: &mut egui::Ui,
+    volume: &mut u8,
+    muted: &mut bool,
+    focused: bool,
+    scrolled: bool,
+    id_salt: &str,
+) -> bool {
     let mut changed = false;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
     let p = ui.painter().clone();
@@ -729,6 +1215,7 @@ fn volume_slider_row(ui: &mut egui::Ui, volume: &mut u8, muted: &mut bool, id_sa
     let knob_x = bar.left() + bar.width() * frac;
     p.circle_filled(Pos2::new(knob_x, bar.center().y), 8.0, Color32::WHITE);
     p.circle_stroke(Pos2::new(knob_x, bar.center().y), 8.0, Stroke::new(1.5, theme::accent()));
+    mark_focus(ui, rect, focused, scrolled, 14.0);
     changed
 }
 
@@ -738,7 +1225,9 @@ fn bios_status_row(
     ok: bool,
     ok_text: &str,
     missing_text: &str,
-    load_trigger: Option<&mut bool>,
+    focused: bool,
+    scrolled: bool,
+    action: Option<(&str, bool, &mut bool)>,
 ) {
     let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
     let p = ui.painter().clone();
@@ -751,9 +1240,10 @@ fn bios_status_row(
     p.text(Pos2::new(row.left() + 34.0, row.center().y), Align2::LEFT_CENTER, console, font(14.5), theme::text());
 
     let mut right = row.right() - 14.0;
-    if !ok && let Some(trigger) = load_trigger {
-        let btn = Rect::from_min_size(Pos2::new(right - 124.0, row.center().y - 14.0), Vec2::new(124.0, 28.0));
-        if accent_pill(ui, &p, btn, "+ Cargar BIOS", true, egui::Id::unique(("bios-load", console))) {
+    if let Some((btn_label, primary, trigger)) = action {
+        let btn_w = (btn_label.len() as f32 * 7.2 + 24.0).max(118.0);
+        let btn = Rect::from_min_size(Pos2::new(right - btn_w, row.center().y - 14.0), Vec2::new(btn_w, 28.0));
+        if accent_pill(ui, &p, btn, btn_label, primary, egui::Id::unique(("bios-load", console))) {
             *trigger = true;
         }
         right = btn.left() - 12.0;
@@ -765,6 +1255,7 @@ fn bios_status_row(
         font(13.0),
         col,
     );
+    mark_focus(ui, row, focused, scrolled, 12.0);
 }
 
 fn quiet_pill(ui: &mut egui::Ui, painter: &egui::Painter, rect: Rect, label: &str, id: egui::Id) -> bool {

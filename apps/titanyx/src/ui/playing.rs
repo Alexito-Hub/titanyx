@@ -31,6 +31,8 @@ pub struct PlayingState {
     pub closing_since: Option<Instant>,
     pub needs_engine_restart: bool,
     pub started_at: Instant,
+    pub active_core: Option<String>,
+    pub runner_started: bool,
     /// Renderizado en GPU dentro de egui (para núcleos libretro en modo SHM).
     pub texture: Option<egui::TextureHandle>,
     pub texture_filter: VideoFilter,
@@ -70,6 +72,8 @@ impl PlayingState {
             closing_since: None,
             needs_engine_restart: false,
             started_at: Instant::now(),
+            active_core: None,
+            runner_started: false,
             texture: None,
             texture_filter: filter,
             last_seq: 0,

@@ -7,11 +7,14 @@
 //!   RPCS3 (PS3) y shadPS4 (PS4). Son los proyectos de referencia de esos
 //!   sistemas y gestionan su propio render por GPU.
 
+pub mod arcade;
 pub mod config;
 pub mod controllers;
 pub mod detect;
 pub mod pcsx2;
+pub mod rpcs3;
 mod session;
+pub mod shadps4;
 
 use std::path::PathBuf;
 
@@ -80,15 +83,27 @@ impl System {
         }
     }
 
+    /// Paquetes adicionales útiles que se descargan en segundo plano (motores Arcade extra, DATs, firmware PS3).
+    pub fn extra_packages(self) -> &'static [Package] {
+        match self {
+            System::Arcade => &[
+                Package::LibretroCore("mame2003_plus"),
+                Package::LibretroCore("mame"),
+                Package::ArcadeDats,
+            ],
+            System::Ps3 => &[Package::Ps3Firmware],
+            _ => &[],
+        }
+    }
+
     /// Lo que el usuario debe aportar y Titanyx no puede (ni debe) descargar.
     pub fn user_requirement(self) -> Option<&'static str> {
         match self {
-            System::Arcade => Some("Algunos juegos de Neo Geo necesitan el romset de BIOS neogeo.zip junto a los juegos."),
             System::Ps2 => Some("PCSX2 necesita la BIOS de tu PS2: Titanyx te pedirá el archivo la primera vez y guardará una copia."),
             System::Ps3 => Some(
-                "RPCS3 necesita el firmware oficial PS3UPDAT.PUP, que Sony ofrece gratis en playstation.com; instálalo desde RPCS3 (Archivo → Instalar firmware).",
+                "Titanyx descarga automáticamente el firmware oficial de PS3 desde Sony. Para juegos digitales (.pkg) de pago aporta tu licencia (.rap).",
             ),
-            System::Ps4 => Some("shadPS4 es experimental: muchos juegos aún no funcionan. Los juegos deben estar instalados (carpeta con eboot.bin)."),
+            System::Ps4 => Some("shadPS4 es experimental: muchos juegos aún no funcionan. Los juegos deben estar en carpeta (CUSAxxxxx con eboot.bin y sce_sys/param.sfo)."),
             _ => None,
         }
     }
@@ -164,7 +179,11 @@ pub enum Emulator {
 
 impl Paths {
     pub fn install_dirs(&self) -> InstallDirs {
-        InstallDirs { cores: self.cores_dir.clone(), emulators: self.emulators_dir.clone() }
+        InstallDirs {
+            cores: self.cores_dir.clone(),
+            emulators: self.emulators_dir.clone(),
+            system: self.system_dir.clone(),
+        }
     }
 }
 

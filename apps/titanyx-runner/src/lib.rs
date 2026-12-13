@@ -81,8 +81,13 @@ fn run(spec: Option<String>) -> anyhow::Result<()> {
     let core_dirs = CoreDirs { system: spec.system_dir.clone(), saves: spec.save_dir.clone() };
     std::fs::create_dir_all(&core_dirs.saves)?;
 
-    let mut core = Core::load(&spec.core_path, Box::new(RunnerFrontend::new(shared.clone())), &core_dirs)
-        .with_context(|| format!("no se pudo cargar el núcleo {}", spec.core_path.display()))?;
+    let mut core = Core::load_with_options(
+        &spec.core_path,
+        Box::new(RunnerFrontend::new(shared.clone())),
+        &core_dirs,
+        &spec.core_options,
+    )
+    .with_context(|| format!("no se pudo cargar el núcleo {}", spec.core_path.display()))?;
     core.load_game(&spec.rom_path).with_context(|| format!("el núcleo rechazó {}", spec.rom_path.display()))?;
 
     // Cargar Memory Card / SRAM (.srm/.rtc) y, si el usuario eligió «Continuar», la instantánea automática.
@@ -339,8 +344,12 @@ fn run(spec: Option<String>) -> anyhow::Result<()> {
         {
             let shared = shared.borrow();
             if let Some((width, height)) = shared.frame_size {
+                let mut aspect = shared.aspect_override.unwrap_or(base_aspect);
+                if (shared.rotation == 1 || shared.rotation == 3) && aspect > 1.0 {
+                    aspect = 1.0 / aspect;
+                }
                 if let Some(ref mut client) = shm {
-                    client.publish_frame(&shared.frame, width, height, base_aspect, live_fps);
+                    client.publish_frame(&shared.frame, width, height, aspect, live_fps);
                 } else if let (Some(canvas), Some(tc), Some(tex)) = (canvas.as_mut(), textures.as_ref(), texture.as_mut()) {
                     if width > texture_size.0 || height > texture_size.1 {
                         texture_size = (width.max(texture_size.0), height.max(texture_size.1));
@@ -479,6 +488,11 @@ fn known_core_warning(core_logs: &[String]) -> Option<&'static str> {
         return Some(
             "Este juego PAL tiene protección LibCrypt y falta su archivo .sbi: se colgará al empezar a jugar. \
              Pon el .sbi de tu disco junto al .cue (mismo nombre) o usa la versión NTSC del juego.",
+        );
+    }
+    if has("Romset is unknown") || has("Required files are missing") || has("NOT FOUND") {
+        return Some(
+            "Este romset Arcade no coincide con el motor actual o le falta una BIOS/padre. Prueba cambiar de motor en el selector del juego.",
         );
     }
     None

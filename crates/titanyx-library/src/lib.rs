@@ -39,6 +39,8 @@ pub struct GameEntry {
     pub size: u64,
     pub crc32: Option<u32>,
     pub boxart: Option<String>,
+    pub serial: Option<String>,
+    pub preferred_core: Option<String>,
 }
 
 /// Resultado de clasificar un fichero o una carpeta.
@@ -47,6 +49,8 @@ pub struct Detected {
     /// Identificador estable del sistema (p. ej. `"snes"`).
     pub system: String,
     pub title: String,
+    /// Identificador oficial del juego si se conoce (p. ej. `BCUS98174`, `CUSA00900`).
+    pub serial: Option<String>,
     /// Lo que se pasa al emulador (fichero de ROM, `.cue`, `EBOOT.BIN`…).
     pub launch_path: PathBuf,
     /// Ficheros que forman parte de este juego y no deben catalogarse solos
@@ -103,6 +107,12 @@ CREATE TABLE folders (
 );
 ";
 
+/// v2: identificador de disco/título (PS1/PS2/PS3/PS4) y motor preferido por juego (Arcade).
+const MIGRATION_V2: &str = "
+ALTER TABLE games ADD COLUMN serial TEXT;
+ALTER TABLE games ADD COLUMN preferred_core TEXT;
+";
+
 impl Catalog {
     pub fn open(path: &Path) -> Result<Self, LibraryError> {
         let conn = Connection::open(path)?;
@@ -119,6 +129,9 @@ impl Catalog {
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version < 1 {
             conn.execute_batch(&format!("BEGIN; {MIGRATION_V1} PRAGMA user_version = 1; COMMIT;"))?;
+        }
+        if version < 2 {
+            conn.execute_batch(&format!("BEGIN; {MIGRATION_V2} PRAGMA user_version = 2; COMMIT;"))?;
         }
         Ok(Self { conn })
     }
@@ -260,7 +273,7 @@ impl Catalog {
     /// Paginación por cursor (keyset): coste constante aunque haya 50 000 juegos.
     pub fn page(&self, system: &str, after_title: &str, limit: u32) -> Result<Vec<GameEntry>, LibraryError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, system, path, title, size, crc32, boxart FROM games
+            "SELECT id, system, path, title, size, crc32, boxart, serial, preferred_core FROM games
              WHERE system = ?1 AND title > ?2 ORDER BY title LIMIT ?3",
         )?;
         let rows = stmt.query_map(params![system, after_title, limit], map_entry)?;
@@ -279,7 +292,7 @@ impl Catalog {
         match (system, needle.is_empty()) {
             (None, true) => {
                 let mut stmt = self.conn.prepare_cached(
-                    "SELECT id, system, path, title, size, crc32, boxart FROM games
+                    "SELECT id, system, path, title, size, crc32, boxart, serial, preferred_core FROM games
                      ORDER BY title COLLATE NOCASE LIMIT ?1",
                 )?;
                 let rows = stmt.query_map(params![limit], map_entry)?;
@@ -287,7 +300,7 @@ impl Catalog {
             }
             (Some(sys), true) => {
                 let mut stmt = self.conn.prepare_cached(
-                    "SELECT id, system, path, title, size, crc32, boxart FROM games
+                    "SELECT id, system, path, title, size, crc32, boxart, serial, preferred_core FROM games
                      WHERE system = ?1 ORDER BY title COLLATE NOCASE LIMIT ?2",
                 )?;
                 let rows = stmt.query_map(params![sys, limit], map_entry)?;
@@ -295,7 +308,7 @@ impl Catalog {
             }
             (None, false) => {
                 let mut stmt = self.conn.prepare_cached(
-                    "SELECT id, system, path, title, size, crc32, boxart FROM games
+                    "SELECT id, system, path, title, size, crc32, boxart, serial, preferred_core FROM games
                      WHERE title LIKE ?1 ESCAPE '\\' ORDER BY title COLLATE NOCASE LIMIT ?2",
                 )?;
                 let rows = stmt.query_map(params![like, limit], map_entry)?;
@@ -303,7 +316,7 @@ impl Catalog {
             }
             (Some(sys), false) => {
                 let mut stmt = self.conn.prepare_cached(
-                    "SELECT id, system, path, title, size, crc32, boxart FROM games
+                    "SELECT id, system, path, title, size, crc32, boxart, serial, preferred_core FROM games
                      WHERE system = ?1 AND title LIKE ?2 ESCAPE '\\'
                      ORDER BY title COLLATE NOCASE LIMIT ?3",
                 )?;
@@ -326,7 +339,7 @@ impl Catalog {
         let entry = self
             .conn
             .query_row(
-                "SELECT id, system, path, title, size, crc32, boxart FROM games WHERE id = ?1",
+                "SELECT id, system, path, title, size, crc32, boxart, serial, preferred_core FROM games WHERE id = ?1",
                 params![id],
                 map_entry,
             )
@@ -335,6 +348,15 @@ impl Catalog {
             self.conn.execute("DELETE FROM games WHERE id = ?1", params![id])?;
         }
         Ok(entry)
+    }
+
+    /// Guarda o borra el motor preferido de un juego concreto (p. ej. `fbneo`, `mame2003_plus`, `mame`).
+    pub fn set_preferred_core(&self, id: i64, core: Option<&str>) -> Result<(), LibraryError> {
+        self.conn.execute(
+            "UPDATE games SET preferred_core = ?2 WHERE id = ?1",
+            params![id, core],
+        )?;
+        Ok(())
     }
 
     pub fn count_by_system(&self) -> Result<Vec<(String, u32)>, LibraryError> {
@@ -346,7 +368,7 @@ impl Catalog {
     /// Lote de juegos sin metadatos, para alimentar al scraper sin cargarlo todo.
     pub fn pending_scrape(&self, limit: u32) -> Result<Vec<GameEntry>, LibraryError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, system, path, title, size, crc32, boxart FROM games
+            "SELECT id, system, path, title, size, crc32, boxart, serial, preferred_core FROM games
              WHERE scraped_at IS NULL LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit], map_entry)?;
@@ -384,18 +406,18 @@ fn upsert_game(tx: &rusqlite::Transaction<'_>, game: &Detected, folder: &str, sc
     let mtime = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let path = game.launch_path.to_string_lossy();
 
-    let unchanged: Option<(i64, String)> = tx
+    let unchanged: Option<(i64, String, Option<String>)> = tx
         .query_row(
-            "SELECT id, title FROM games WHERE path = ?1 AND size = ?2 AND mtime = ?3 AND system = ?4",
+            "SELECT id, title, serial FROM games WHERE path = ?1 AND size = ?2 AND mtime = ?3 AND system = ?4",
             params![path, size, mtime, game.system],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    if let Some((id, prev_title)) = unchanged {
-        if prev_title != game.title {
+    if let Some((id, prev_title, prev_serial)) = unchanged {
+        if prev_title != game.title || prev_serial != game.serial {
             tx.execute(
-                "UPDATE games SET seen_scan = ?2, folder = ?3, title = ?4 WHERE id = ?1",
-                params![id, scan_id, folder, game.title],
+                "UPDATE games SET seen_scan = ?2, folder = ?3, title = ?4, serial = ?5 WHERE id = ?1",
+                params![id, scan_id, folder, game.title, game.serial],
             )?;
             return Ok(true);
         }
@@ -405,12 +427,12 @@ fn upsert_game(tx: &rusqlite::Transaction<'_>, game: &Detected, folder: &str, sc
 
     let hashes = if meta.len() <= HASH_LIMIT { Some(hash_file(&game.launch_path)?) } else { None };
     tx.execute(
-        "INSERT INTO games (system, path, size, mtime, crc32, sha1, title, folder, seen_scan)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO games (system, path, size, mtime, crc32, sha1, title, serial, folder, seen_scan)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(path) DO UPDATE SET
            system = excluded.system, size = excluded.size, mtime = excluded.mtime,
            crc32 = excluded.crc32, sha1 = excluded.sha1, title = excluded.title,
-           folder = excluded.folder, seen_scan = excluded.seen_scan, scraped_at = NULL",
+           serial = excluded.serial, folder = excluded.folder, seen_scan = excluded.seen_scan, scraped_at = NULL",
         params![
             game.system,
             path,
@@ -419,6 +441,7 @@ fn upsert_game(tx: &rusqlite::Transaction<'_>, game: &Detected, folder: &str, sc
             hashes.as_ref().map(|h| h.crc32),
             hashes.as_ref().map(Hashes::sha1_hex),
             game.title,
+            game.serial,
             folder,
             scan_id
         ],
@@ -436,6 +459,8 @@ fn map_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<GameEntry> {
         size: raw_size.max(0) as u64,
         crc32: row.get(5)?,
         boxart: row.get(6)?,
+        serial: row.get(7)?,
+        preferred_core: row.get(8)?,
     })
 }
 
@@ -471,7 +496,7 @@ mod tests {
                 "bin" => ("bin-suelto", vec![]),
                 _ => return None,
             };
-            Some(Detected { system: system.into(), title, launch_path: file.to_path_buf(), consumes })
+            Some(Detected { system: system.into(), title, serial: None, launch_path: file.to_path_buf(), consumes })
         }
     }
 
@@ -546,6 +571,11 @@ mod tests {
         assert_eq!(catalog.count_by_system().unwrap(), [("Snes".to_owned(), 1)]);
         drop(catalog);
         assert!(Catalog::open(&db).is_ok(), "reabrir no repite la migración");
+        let reopened = Catalog::open(&db).unwrap();
+        let entry = &reopened.query_games(Some("Snes"), "", 10).unwrap()[0];
+        reopened.set_preferred_core(entry.id, Some("mame")).unwrap();
+        assert_eq!(reopened.query_games(Some("Snes"), "", 10).unwrap()[0].preferred_core.as_deref(), Some("mame"));
+        drop(reopened);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

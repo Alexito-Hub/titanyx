@@ -1,6 +1,5 @@
-//! Proveedores de carátulas: repositorio oficial `libretro-thumbnails` en GitHub
-//! (con índice de árbol cacheado por consola para coincidencia difusa) y respaldo
-//! por portada de búsqueda pública.
+//! Proveedor de carátulas: repositorio oficial `libretro-thumbnails` en GitHub
+//! (con índice de árbol cacheado por consola para coincidencia exacta o difusa).
 
 const GITHUB_RAW_BASE: &str = "https://raw.githubusercontent.com/libretro-thumbnails";
 const GITHUB_API_BASE: &str = "https://api.github.com/repos/libretro-thumbnails";

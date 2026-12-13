@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Titanyx">
+  <polygon points="20,8 108,8 120,20 120,90 64,120 8,90 8,20" fill="#161A24" stroke="#2FD3C5" stroke-width="3.5" stroke-linejoin="round"/>
+  <polygon points="30,28 98,28 92,40 36,40" fill="#EEF1F6"/>
+  <polygon points="55,40 73,40 73,62 55,74" fill="#EEF1F6"/>
+  <polygon points="55,80 73,68 73,94 64,102 55,94" fill="#2FD3C5"/>
+</svg>
