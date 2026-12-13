@@ -52,15 +52,18 @@ Descarga el instalador `Titanyx-Setup-0.2.0.exe` desde la
    .\scripts\build-release.ps1
    ```
 
-## Publicación automática
+## Publicación automática y manual en un paso
 
-- Cada `git push` a `main` que modifica `site/` actualiza automáticamente la web
-  en GitHub Pages mediante [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
-- Cada etiqueta semántica (`git tag v0.2.0; git push origin v0.2.0`) compila el
-  workspace, ejecuta `cargo test --workspace`, empaqueta el instalador con Inno
-  Setup 6, publica `Titanyx-Setup-<versión>.exe` + `SHA256SUMS.txt` en GitHub
-  Releases y redespliega GitHub Pages mediante
-  [`.github/workflows/release.yml`](.github/workflows/release.yml).
+- **Desde GitHub Actions** (cuando los runners están habilitados en tu cuenta):
+  - Cada `git push` a `main` que modifica `site/` despliega la web en GitHub Pages mediante [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+  - Cada etiqueta semántica (`git tag v0.2.0; git push origin v0.2.0`) compila el workspace, ejecuta `cargo test --workspace`, empaqueta el instalador con Inno Setup 6, publica `Titanyx-Setup-<versión>.exe` + `SHA256SUMS.txt` en GitHub Releases y redespliega GitHub Pages mediante [`.github/workflows/release.yml`](.github/workflows/release.yml).
+- **Desde tu PC en un solo comando** (sin depender de GitHub Actions):
+
+  ```powershell
+  .\scripts\publish-release.ps1
+  ```
+
+  Este script ejecuta `cargo test --workspace`, compila el instalador con `.\scripts\build-release.ps1`, empuja `main` + la etiqueta `v<versión>`, sube `Titanyx-Setup-<versión>.exe` y `SHA256SUMS.txt` al Release en `Alexito-Hub/titanyx` y actualiza la rama `gh-pages` desde `site/`.
 
 ## Documentación
 
