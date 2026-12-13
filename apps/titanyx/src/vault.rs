@@ -40,6 +40,7 @@ enum Task {
     IngestDownload {
         path: PathBuf,
         hint: Option<System>,
+        job_key: Option<String>,
     },
     /// Migración inicial de carpetas antiguas de descargas (`local-plugins/*/downloads`, `homebrew`).
     MigrateLegacy {
@@ -56,13 +57,20 @@ pub struct VaultSnapshot {
     pub fraction: Option<f32>,
 }
 
+type VaultCompleted = (
+    usize,
+    Vec<String>,
+    Vec<String>,
+    Vec<(String, Result<(), String>)>,
+);
+
 #[derive(Debug, Default)]
 struct Shared {
     busy: bool,
     progress_text: String,
     fraction: Option<f32>,
-    /// `(juegos_importados, avisos_bios, errores)` acumulados desde la última lectura de la UI.
-    completed: Option<(usize, Vec<String>, Vec<String>)>,
+    /// `(juegos_importados, avisos_bios, errores, resultado_por_descarga)` acumulados desde la última lectura de la UI.
+    completed: Option<VaultCompleted>,
 }
 
 #[derive(Debug, Clone)]
@@ -121,9 +129,9 @@ impl VaultHandle {
         let _ = self.tx.send(Task::ImportFolder { folder, hint });
     }
 
-    pub fn ingest_download(&self, path: PathBuf, hint: Option<System>) {
+    pub fn ingest_download(&self, path: PathBuf, hint: Option<System>, job_key: Option<String>) {
         self.mark_busy("Guardando descarga en la biblioteca…");
-        let _ = self.tx.send(Task::IngestDownload { path, hint });
+        let _ = self.tx.send(Task::IngestDownload { path, hint, job_key });
     }
 
     pub fn migrate_legacy(&self, dirs: Vec<PathBuf>) {
@@ -146,7 +154,7 @@ impl VaultHandle {
         }
     }
 
-    pub fn take_completed(&self) -> Option<(usize, Vec<String>, Vec<String>)> {
+    pub fn take_completed(&self) -> Option<VaultCompleted> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).completed.take()
     }
 
@@ -175,6 +183,7 @@ fn worker_loop(dirs: &VaultDirs, rx: &Receiver<Task>, shared: &Arc<Mutex<Shared>
         let mut imported = 0usize;
         let mut notices = Vec::new();
         let mut errors = Vec::new();
+        let mut job_outcomes: Vec<(String, Result<(), String>)> = Vec::new();
 
         match task {
             Task::ImportFiles { files, hint } => {
@@ -205,12 +214,29 @@ fn worker_loop(dirs: &VaultDirs, rx: &Receiver<Task>, shared: &Arc<Mutex<Shared>
                     Err(e) => errors.push(e),
                 }
             }
-            Task::IngestDownload { path, hint } => {
+            Task::IngestDownload { path, hint, job_key } => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 update(true, format!("Integrando en biblioteca: {name}"), None);
                 match import_single_path(dirs, &path, hint, true, &mut sbi_index, &mut notices) {
-                    Ok(n) => imported += n,
-                    Err(e) => errors.push(format!("{name}: {e}")),
+                    Ok(n) => {
+                        imported += n;
+                        if let Some(key) = job_key {
+                            if n > 0 || !notices.is_empty() {
+                                job_outcomes.push((key, Ok(())));
+                            } else {
+                                let msg = format!("{name}: no se encontró ningún juego compatible");
+                                errors.push(msg.clone());
+                                job_outcomes.push((key, Err(msg)));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let msg = format!("{name}: {e}");
+                        errors.push(msg.clone());
+                        if let Some(key) = job_key {
+                            job_outcomes.push((key, Err(msg)));
+                        }
+                    }
                 }
                 let _ = cleanup_orphan_bin_duplicates(root);
             }
@@ -251,14 +277,15 @@ fn worker_loop(dirs: &VaultDirs, rx: &Receiver<Task>, shared: &Arc<Mutex<Shared>
                 g.progress_text.clear();
                 g.fraction = None;
             }
-            if imported > 0 || !notices.is_empty() || !errors.is_empty() {
+            if imported > 0 || !notices.is_empty() || !errors.is_empty() || !job_outcomes.is_empty() {
                 match g.completed.as_mut() {
-                    Some((prev_n, prev_not, prev_err)) => {
+                    Some((prev_n, prev_not, prev_err, prev_jobs)) => {
                         *prev_n += imported;
                         prev_not.extend(notices);
                         prev_err.extend(errors);
+                        prev_jobs.extend(job_outcomes);
                     }
-                    None => g.completed = Some((imported, notices, errors)),
+                    None => g.completed = Some((imported, notices, errors, job_outcomes)),
                 }
             }
         }

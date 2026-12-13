@@ -755,10 +755,10 @@ impl App {
     }
 
     /// Descargas terminadas de un plugin local: moverlas/extraerlas a la bóveda interna.
-    fn local_downloads_added(&mut self, items: Vec<(PathBuf, Option<String>)>) {
-        for (path, sys_str) in items {
+    fn local_downloads_added(&mut self, items: Vec<(String, PathBuf, Option<String>)>) {
+        for (job_key, path, sys_str) in items {
             let hint = sys_str.as_deref().and_then(System::from_id);
-            self.vault.ingest_download(path, hint);
+            self.vault.ingest_download(path, hint, Some(job_key));
         }
     }
 
@@ -1445,7 +1445,14 @@ impl eframe::App for App {
             self.thumbnails.clear();
             self.refresh();
         }
-        if let Some((imported, notices, errors)) = self.vault.take_completed() {
+        if let Some((imported, notices, errors, job_outcomes)) = self.vault.take_completed() {
+            for (job_key, outcome) in job_outcomes {
+                let state = match outcome {
+                    Ok(()) => plugins::JobState::Done,
+                    Err(err) => plugins::JobState::Failed(err),
+                };
+                self.plugins.set_job_state(&job_key, state);
+            }
             if imported > 0 || !notices.is_empty() {
                 let rpcs3_hdd = self.rpcs3_hdd_dir();
                 if rpcs3_hdd.is_dir() {

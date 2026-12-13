@@ -78,8 +78,8 @@ struct Shared {
     /// Se activa cuando cambian los plugins instalados o hay juegos nuevos.
     installed_changed: bool,
     games_added: bool,
-    /// Archivos recién descargados por plugins locales `(ruta_descargada, sistema_sugerido)` para mover a la bóveda.
-    local_downloads_added: Vec<(PathBuf, Option<String>)>,
+    /// Archivos recién descargados por plugins locales `(job_key, ruta_descargada, sistema_sugerido)` para mover a la bóveda.
+    local_downloads_added: Vec<(String, PathBuf, Option<String>)>,
     /// Aviso tras instalar un paquete de plugin local en segundo plano.
     local_install_notice: Option<(bool, String)>,
 }
@@ -221,7 +221,14 @@ impl PluginService {
         let _ = std::thread::Builder::new().name("local-plugin-discover".into()).spawn(move || {
             let outcome = run_local_discover(&plugin, query.as_deref(), system.as_deref(), language.as_deref());
             let state = match outcome {
-                Ok(resp) => LocalCatalogState::Ready(Arc::new(resp)),
+                Ok(mut resp) => {
+                    resp.items.retain(|it| {
+                        it.system
+                            .as_deref()
+                            .is_none_or(|s| titanyx_launcher::System::from_id(s).is_some())
+                    });
+                    LocalCatalogState::Ready(Arc::new(resp))
+                }
                 Err(error) => LocalCatalogState::Failed(error),
             };
             shared.lock().unwrap_or_else(|e| e.into_inner()).local_catalogs.insert(plugin_id, state);
@@ -256,7 +263,14 @@ impl PluginService {
                     guard.local_catalogs.insert(
                         plugin_id,
                         match outcome {
-                            Ok(resp) => LocalCatalogState::Ready(Arc::new(resp)),
+                            Ok(mut resp) => {
+                                resp.items.retain(|it| {
+                                    it.system
+                                        .as_deref()
+                                        .is_none_or(|s| titanyx_launcher::System::from_id(s).is_some())
+                                });
+                                LocalCatalogState::Ready(Arc::new(resp))
+                            }
                             Err(error) => LocalCatalogState::Failed(error),
                         },
                     );
@@ -290,8 +304,8 @@ impl PluginService {
             let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
             match result {
                 Ok(saved_path) => {
-                    guard.jobs.insert(key, JobState::Done);
-                    guard.local_downloads_added.push((saved_path, item.system.clone()));
+                    guard.jobs.insert(key.clone(), JobState::Running(Some(1.0)));
+                    guard.local_downloads_added.push((key, saved_path, item.system.clone()));
                 }
                 Err(error) => {
                     guard.jobs.insert(key, JobState::Failed(error));
@@ -312,8 +326,13 @@ impl PluginService {
         true
     }
 
+    pub fn set_job_state(&self, key: &str, state: JobState) {
+        self.lock().jobs.insert(key.to_owned(), state);
+        self.ctx.request_repaint();
+    }
+
     /// `(plugins instalados cambiaron, hay juegos homebrew nuevos, archivos descargados por plugins locales)`.
-    pub fn take_changes(&self) -> (bool, bool, Vec<(PathBuf, Option<String>)>) {
+    pub fn take_changes(&self) -> (bool, bool, Vec<(String, PathBuf, Option<String>)>) {
         let mut shared = self.lock();
         (
             std::mem::take(&mut shared.installed_changed),
