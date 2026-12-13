@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Compila Titanyx en modo release y genera únicamente el instalador Windows
     `dist\Titanyx-Setup-<version>.exe` junto a `dist\SHA256SUMS.txt`.

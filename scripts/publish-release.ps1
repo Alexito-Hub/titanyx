@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Compila, prueba y publica una nueva versión de Titanyx en GitHub Releases
     (`Alexito-Hub/titanyx`) y actualiza la rama `gh-pages` desde `site/`.
