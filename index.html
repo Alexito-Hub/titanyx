@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Titanyx — Frontend de emulación nativo en Rust para Windows</title>
+  <meta name="description" content="Frontend de emulación nativo en Rust con interfaz de consola, navegación 100 % con mando, arquitectura modular por plugins y auto-actualizaciones desde GitHub.">
+  <link rel="icon" type="image/svg+xml" href="assets/titanyx-mark.svg">
+  <link rel="icon" type="image/png" href="assets/titanyx-256.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="aurora-bg" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top">
+        <img src="assets/titanyx-mark.svg" alt="Titanyx" class="brand-mark">
+        <span>Titanyx</span>
+      </a>
+      <nav class="nav-links" aria-label="Secciones">
+        <a href="#sistemas">Sistemas</a>
+        <a href="#capacidades">Características</a>
+        <a href="#plugins">Plugins</a>
+        <a href="#actualizaciones">Auto-actualización</a>
+        <a href="https://github.com/Alexito-Hub/titanyx" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <a id="nav-download" class="btn btn-sm btn-primary" href="#descargar">Descargar</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill-badge">
+            <span class="dot"></span>
+            <span id="release-badge">v0.2.0 · Windows 10/11 (x64)</span>
+          </div>
+          <h1>Tu biblioteca retro y HD en una interfaz de consola ultrarrápida.</h1>
+          <p class="lead">
+            Escrito en Rust para arrancar al instante y consumir el mínimo de memoria.
+            Controla cada pantalla con mando, teclado o ratón, guarda partidas sin exponer rutas
+            y recibe actualizaciones verificadas directamente desde GitHub.
+          </p>
+
+          <div class="cta-row" id="descargar">
+            <a id="primary-download-btn" class="btn btn-primary btn-lg" href="https://github.com/Alexito-Hub/titanyx/releases/latest" target="_blank" rel="noopener">
+              <span>Descargar instalador</span>
+              <small id="download-filename">Titanyx-Setup-0.2.0.exe</small>
+            </a>
+            <a id="checksum-link" class="btn btn-ghost btn-lg" href="https://github.com/Alexito-Hub/titanyx/releases/latest" target="_blank" rel="noopener">
+              Ver SHA-256 y notas
+            </a>
+          </div>
+
+          <p class="meta-note" id="release-meta">
+            Instalador silencioso sin privilegios de administrador · Conserva juegos, saves y ajustes al actualizar.
+          </p>
+        </div>
+
+        <div class="console-preview" aria-label="Vista previa conceptual de Titanyx">
+          <div class="console-window">
+            <div class="console-bar">
+              <div class="bar-left">
+                <img src="assets/titanyx-mark.svg" alt="" class="mini-mark">
+                <span>Titanyx</span>
+              </div>
+              <span class="bar-pill" id="preview-version-pill">v0.2.0</span>
+            </div>
+            <div class="console-stage">
+              <div class="stage-label">SISTEMA ACTIVO</div>
+              <div class="stage-title">PlayStation 1 · Arcade · PS3</div>
+              <div class="stage-cards">
+                <div class="stage-card active">
+                  <span class="tag">LIBRETRO</span>
+                  <strong>NES / SNES / GBA / PS1</strong>
+                  <small>Proceso aislado · F5/F7</small>
+                </div>
+                <div class="stage-card">
+                  <span class="tag">ARCADE</span>
+                  <strong>FBNeo + MAME Auto</strong>
+                  <small>Parent/child · BIOS zip</small>
+                </div>
+                <div class="stage-card">
+                  <span class="tag">HD CONSOLAS</span>
+                  <strong>PS2 · Wii · PS3 · PS4</strong>
+                  <small>Mando SDL + auto-install</small>
+                </div>
+              </div>
+              <div class="gamepad-hints">
+                <span><b>A</b> Entrar</span>
+                <span><b>LB / RB</b> Pestañas</span>
+                <span><b>D-Pad</b> Todo el menú</span>
+                <span><b>B</b> Volver</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="sistemas" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>10 sistemas integrados, cero configuración tediosa</h2>
+          <p>Núcleos ligeros aislados para consolas clásicas y lanzadores oficiales integrados para sistemas modernos.</p>
+        </div>
+        <div class="systems-grid">
+          <article class="sys-card">
+            <span class="sys-era">8 & 16 BITS</span>
+            <h3>NES, SNES y Game Boy Advance</h3>
+            <p>Núcleos libretro en proceso aislado con FCEUmm, Snes9x y mGBA, shader limpio y estados rápidos instantáneos.</p>
+          </article>
+          <article class="sys-card">
+            <span class="sys-era">ARCADE MULTI-MOTOR</span>
+            <h3>FBNeo & MAME</h3>
+            <p>Resolución inteligente de parent/child romsets, emparejamiento automático de BIOS y selector rápido por juego.</p>
+          </article>
+          <article class="sys-card">
+            <span class="sys-era">PLAYSTATION 1</span>
+            <h3>SwanStation / Beetle PSX</h3>
+            <p>Compatibilidad CUE/BIN, CHD y PBP, tarjetas de memoria gestionadas internamente y guardado rápido dentro del juego.</p>
+          </article>
+          <article class="sys-card">
+            <span class="sys-era">PLAYSTATION 2</span>
+            <h3>PCSX2 integrado</h3>
+            <p>Lanzamiento directo al juego en pantalla completa o ventana, idioma español por defecto y mapeo unificado de mando DualShock.</p>
+          </article>
+          <article class="sys-card">
+            <span class="sys-era">NINTENDO 3D</span>
+            <h3>GameCube y Wii (Dolphin)</h3>
+            <p>Detección automática de ISO, RVZ, WBFS y GCZ con instalación oficial en un clic y controles listos para jugar.</p>
+          </article>
+          <article class="sys-card">
+            <span class="sys-era">ALTA DEFINICIÓN</span>
+            <h3>PlayStation 3 y PlayStation 4</h3>
+            <p>Soporte para RPCS3 (carpetas JB, ISO, PKG+RAP, gestor de firmware oficial) y shadPS4 con detección por CUSA.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="capacidades" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Pensado para usar desde el sofá o el escritorio</h2>
+          <p>Cada interacción fue diseñada para sentirse como una consola real sin perder el control técnico cuando lo necesitas.</p>
+        </div>
+        <div class="features-grid">
+          <div class="feature-card">
+            <h3>Control 100 % con mando</h3>
+            <p>Navega el carrusel inicial, botones de cabecera, filtros de «Mis juegos», pestañas de ajustes, sliders de volumen y vistas de plugins sin tocar el ratón.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Bóveda protegida («Mis juegos»)</h3>
+            <p>Al importar ROMs o ISOs se copian y verifican dentro de la bóveda de Titanyx. Puedes limpiar tu carpeta de Descargas sin perder tus títulos.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Carátulas automáticas y títulos limpios</h3>
+            <p>Limpieza automática de etiquetas de región/idioma para mostrar nombres legibles acompañados de su arte correspondiente.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="plugins" class="section">
+      <div class="container split-box">
+        <div>
+          <span class="pill-badge"><span class="dot"></span>Arquitectura desacoplada</span>
+          <h2>Plugins externos en paquetes <code>.titanyx-plugin</code></h2>
+          <p>
+            El núcleo de Titanyx se mantiene limpio y legal: no incluye scrapers privados ni catálogos de terceros dentro del ejecutable.
+            Desde <strong>Plugins → Importar plugin…</strong> puedes instalar o desinstalar extensiones compiladas en cualquier momento en un proceso separado.
+          </p>
+          <ul class="clean-list">
+            <li>Aislamiento completo entre Titanyx y cada plugin externo.</li>
+            <li>Instalación mediante un único archivo <code>.titanyx-plugin</code>.</li>
+            <li>Compatible con temas visuales, utilidades y fuentes externas aportadas por el usuario.</li>
+          </ul>
+        </div>
+        <div class="code-card">
+          <div class="code-title">Flujo de actualización y plugins</div>
+          <pre><code>Titanyx.exe (Núcleo limpio)
+ ├── Motor libretro aislado (titanyx-runner)
+ ├── Lanzadores oficiales (PCSX2 / Dolphin / RPCS3 / shadPS4)
+ ├── Auto-actualizador GitHub Releases + SHA-256
+ └── Plugins externos (instalados bajo demanda)
+      └── *.titanyx-plugin (fuera del instalador base)</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="actualizaciones" class="section section-alt">
+      <div class="container split-box">
+        <div class="code-card">
+          <div class="code-title">Pipeline CI/CD en GitHub</div>
+          <pre><code>git tag v0.2.x &amp;&amp; git push origin v0.2.x
+  ├─ 1. Compila workspace Rust en windows-latest
+  ├─ 2. Ejecuta cargo test --workspace
+  ├─ 3. Empaqueta Titanyx-Setup-*.exe + SHA256SUMS.txt
+  ├─ 4. Publica GitHub Release automáticamente
+  └─ 5. La app detecta el tag, verifica SHA-256 y actualiza sola</code></pre>
+        </div>
+        <div>
+          <span class="pill-badge"><span class="dot"></span>Actualización continua</span>
+          <h2>Actualizaciones silenciosas con firma SHA-256</h2>
+          <p>
+            Cada vez que se publica una nueva versión en GitHub Releases, Titanyx la detecta al iniciar o desde
+            <strong>Configuración → Actualizaciones de Titanyx</strong>.
+          </p>
+          <ul class="clean-list">
+            <li>Descarga oficial directa desde <code>Alexito-Hub/titanyx</code>.</li>
+            <li>Verificación criptográfica contra <code>SHA256SUMS.txt</code> antes de ejecutar nada.</li>
+            <li>Instalación silenciosa que reinicia Titanyx manteniendo intactos juegos, saves y configuración.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/titanyx-mark.svg" alt="" class="mini-mark">
+        <span>Titanyx · Licencia GPL-3.0-or-later</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Alexito-Hub/titanyx" target="_blank" rel="noopener">Código fuente</a>
+        <a href="https://github.com/Alexito-Hub/titanyx/releases" target="_blank" rel="noopener">Versiones</a>
+        <a href="https://github.com/Alexito-Hub/titanyx/issues" target="_blank" rel="noopener">Reportar problema</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

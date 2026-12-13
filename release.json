@@ -1,0 +1,15 @@
+{
+  "version": "0.2.1",
+  "tag": "v0.2.1",
+  "publishedAt": "2026-12-13",
+  "installerName": "Titanyx-Setup-0.2.1.exe",
+  "downloadUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.2.1/Titanyx-Setup-0.2.1.exe",
+  "checksumUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.2.1/SHA256SUMS.txt",
+  "releasesUrl": "https://github.com/Alexito-Hub/titanyx/releases/latest",
+  "notes": [
+    "Navegación completa con mando en todas las vistas, ajustes, biblioteca y plugins.",
+    "Auto-actualizador integrado con verificación SHA-256 e instalación silenciosa.",
+    "Arquitectura 100 % modular: ningún plugin ni scraper integrado dentro del binario base.",
+    "Soporte ampliado para Arcade (FBNeo / MAME), PlayStation 3 (RPCS3) y PlayStation 4 (shadPS4)."
+  ]
+}
