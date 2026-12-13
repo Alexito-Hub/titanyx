@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Compila, prueba y publica una nueva versión de Titanyx en GitHub Releases
     (`Alexito-Hub/titanyx`) y actualiza la rama `gh-pages` desde `site/`.
@@ -52,8 +52,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "git push origin $Tag falló" }
 
     Write-Host "[4/5] Publicando GitHub Release $Tag en $Repo..."
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     gh release view $Tag --repo $Repo *> $null
-    if ($LASTEXITCODE -eq 0) {
+    $releaseExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevPref
+    if ($releaseExists) {
         gh release upload $Tag $Installer $Sums --repo $Repo --clobber
     } else {
         gh release create $Tag $Installer $Sums --repo $Repo --title "Titanyx $Tag" --generate-notes
