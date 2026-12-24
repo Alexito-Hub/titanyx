@@ -24,7 +24,13 @@ pub struct TrustedKey {
 /// Claves públicas del registro oficial (la privada vive solo fuera del repo
 /// y en los secretos del CI). Para rotar: añadir la nueva, firmar con ella y
 /// retirar la antigua en una versión posterior.
-pub const OFFICIAL_KEYS: &[TrustedKey] = &[TrustedKey { id: "auralix-2026", public_key: [151, 5, 82, 111, 153, 67, 92, 165, 155, 210, 49, 174, 136, 29, 223, 78, 96, 151, 120, 104, 214, 197, 102, 6, 244, 205, 84, 139, 4, 159, 35, 17] }];
+pub const OFFICIAL_KEYS: &[TrustedKey] = &[TrustedKey {
+    id: "auralix-2026",
+    public_key: [
+        151, 5, 82, 111, 153, 67, 92, 165, 155, 210, 49, 174, 136, 29, 223, 78, 96, 151, 120, 104,
+        214, 197, 102, 6, 244, 205, 84, 139, 4, 159, 35, 17,
+    ],
+}];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -77,20 +83,34 @@ pub enum RegistryError {
 }
 
 /// Verifica la firma y, solo si es válida, interpreta el índice.
-pub fn verify_index(index_bytes: &[u8], signature_bytes: &[u8], trusted: &[TrustedKey]) -> Result<RegistryIndex, RegistryError> {
+pub fn verify_index(
+    index_bytes: &[u8],
+    signature_bytes: &[u8],
+    trusted: &[TrustedKey],
+) -> Result<RegistryIndex, RegistryError> {
     if trusted.is_empty() {
         return Err(RegistryError::NoTrustedKeys);
     }
-    let file: SignatureFile =
-        serde_json::from_slice(signature_bytes).map_err(|e| RegistryError::MalformedSignature(e.to_string()))?;
-    let key = trusted.iter().find(|k| k.id == file.key_id).ok_or_else(|| RegistryError::UnknownKey(file.key_id.clone()))?;
-    let raw = BASE64.decode(&file.signature).map_err(|e| RegistryError::MalformedSignature(e.to_string()))?;
-    let raw: [u8; 64] = raw.try_into().map_err(|_| RegistryError::MalformedSignature("longitud distinta de 64".into()))?;
-    let verifying = VerifyingKey::from_bytes(&key.public_key).map_err(|_| RegistryError::UnknownKey(file.key_id.clone()))?;
-    verifying.verify_strict(index_bytes, &Signature::from_bytes(&raw)).map_err(|_| RegistryError::BadSignature)?;
+    let file: SignatureFile = serde_json::from_slice(signature_bytes)
+        .map_err(|e| RegistryError::MalformedSignature(e.to_string()))?;
+    let key = trusted
+        .iter()
+        .find(|k| k.id == file.key_id)
+        .ok_or_else(|| RegistryError::UnknownKey(file.key_id.clone()))?;
+    let raw = BASE64
+        .decode(&file.signature)
+        .map_err(|e| RegistryError::MalformedSignature(e.to_string()))?;
+    let raw: [u8; 64] = raw
+        .try_into()
+        .map_err(|_| RegistryError::MalformedSignature("longitud distinta de 64".into()))?;
+    let verifying = VerifyingKey::from_bytes(&key.public_key)
+        .map_err(|_| RegistryError::UnknownKey(file.key_id.clone()))?;
+    verifying
+        .verify_strict(index_bytes, &Signature::from_bytes(&raw))
+        .map_err(|_| RegistryError::BadSignature)?;
 
-    let index: RegistryIndex =
-        serde_json::from_slice(index_bytes).map_err(|e| RegistryError::MalformedIndex(e.to_string()))?;
+    let index: RegistryIndex = serde_json::from_slice(index_bytes)
+        .map_err(|e| RegistryError::MalformedIndex(e.to_string()))?;
     if index.schema != SCHEMA {
         return Err(RegistryError::UnsupportedSchema(index.schema));
     }
@@ -99,18 +119,28 @@ pub fn verify_index(index_bytes: &[u8], signature_bytes: &[u8], trusted: &[Trust
 
 /// Firma `index.json` (lo usa el CI del registro).
 pub fn sign_index(index_bytes: &[u8], key_id: &str, signing_key: &SigningKey) -> SignatureFile {
-    SignatureFile { key_id: key_id.to_owned(), signature: BASE64.encode(signing_key.sign(index_bytes).to_bytes()) }
+    SignatureFile {
+        key_id: key_id.to_owned(),
+        signature: BASE64.encode(signing_key.sign(index_bytes).to_bytes()),
+    }
 }
 
 impl RegistryIndex {
     pub fn is_revoked(&self, id: &str, version: &semver::Version) -> bool {
-        self.revoked.iter().any(|r| r == id || *r == format!("{id}@{version}"))
+        self.revoked
+            .iter()
+            .any(|r| r == id || *r == format!("{id}@{version}"))
     }
 
     /// Versión más reciente no retirada de cada plugin.
     pub fn available(&self) -> Vec<&IndexEntry> {
-        let mut latest: std::collections::BTreeMap<&str, &IndexEntry> = std::collections::BTreeMap::new();
-        for entry in self.plugins.iter().filter(|e| !self.is_revoked(&e.id, &e.version)) {
+        let mut latest: std::collections::BTreeMap<&str, &IndexEntry> =
+            std::collections::BTreeMap::new();
+        for entry in self
+            .plugins
+            .iter()
+            .filter(|e| !self.is_revoked(&e.id, &e.version))
+        {
             let slot = latest.entry(&entry.id).or_insert(entry);
             if entry.version > slot.version {
                 *slot = entry;
@@ -129,7 +159,10 @@ mod tests {
     }
 
     fn trusted() -> [TrustedKey; 1] {
-        [TrustedKey { id: "auralix-2026", public_key: key().verifying_key().to_bytes() }]
+        [TrustedKey {
+            id: "auralix-2026",
+            public_key: key().verifying_key().to_bytes(),
+        }]
     }
 
     fn index_json() -> Vec<u8> {
@@ -146,7 +179,11 @@ mod tests {
         let index = RegistryIndex {
             schema: SCHEMA,
             generated_at: "2026-12-09T00:00:00Z".into(),
-            plugins: vec![entry("org.a.tema", "1.0.0"), entry("org.a.tema", "1.1.0"), entry("org.b.cat", "2.0.0")],
+            plugins: vec![
+                entry("org.a.tema", "1.0.0"),
+                entry("org.a.tema", "1.1.0"),
+                entry("org.b.cat", "2.0.0"),
+            ],
             revoked: vec!["org.a.tema@1.1.0".into(), "org.b.cat".into()],
         };
         serde_json::to_vec_pretty(&index).unwrap()
@@ -158,7 +195,11 @@ mod tests {
         let signature = serde_json::to_vec(&sign_index(&bytes, "auralix-2026", &key())).unwrap();
         let index = verify_index(&bytes, &signature, &trusted()).unwrap();
         // 1.1.0 está retirada y org.b.cat entera también: solo queda 1.0.0.
-        let available: Vec<_> = index.available().iter().map(|e| format!("{}@{}", e.id, e.version)).collect();
+        let available: Vec<_> = index
+            .available()
+            .iter()
+            .map(|e| format!("{}@{}", e.id, e.version))
+            .collect();
         assert_eq!(available, ["org.a.tema@1.0.0"]);
     }
 
@@ -170,11 +211,20 @@ mod tests {
         let mut tampered = bytes.clone();
         let pos = tampered.iter().position(|&b| b == b'1').unwrap();
         tampered[pos] = b'9';
-        assert_eq!(verify_index(&tampered, &signature, &trusted()), Err(RegistryError::BadSignature));
+        assert_eq!(
+            verify_index(&tampered, &signature, &trusted()),
+            Err(RegistryError::BadSignature)
+        );
 
         let other = serde_json::to_vec(&sign_index(&bytes, "otra-clave", &key())).unwrap();
-        assert_eq!(verify_index(&bytes, &other, &trusted()), Err(RegistryError::UnknownKey("otra-clave".into())));
+        assert_eq!(
+            verify_index(&bytes, &other, &trusted()),
+            Err(RegistryError::UnknownKey("otra-clave".into()))
+        );
 
-        assert_eq!(verify_index(&bytes, &signature, &[]), Err(RegistryError::NoTrustedKeys));
+        assert_eq!(
+            verify_index(&bytes, &signature, &[]),
+            Err(RegistryError::NoTrustedKeys)
+        );
     }
 }

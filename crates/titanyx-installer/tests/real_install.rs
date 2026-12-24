@@ -1,4 +1,4 @@
-//! Instalación real desde las fuentes oficiales (descarga ~27 MB).
+//! Instalación real desde las fuentes oficiales (descarga ~13 MB).
 //!
 //! ```text
 //! cargo test -p titanyx-installer --test real_install -- --ignored --nocapture
@@ -8,12 +8,19 @@ use titanyx_installer::{InstallDirs, Package, Progress, http_client, install};
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "descarga de internet"]
-async fn installs_core_and_pcsx2() {
+async fn installs_cores_with_their_support_files() {
     let root = std::env::temp_dir().join(format!("titanyx-real-install-{}", std::process::id()));
-    let dirs = InstallDirs { cores: root.join("cores"), emulators: root.join("emulators"), system: root.join("system") };
+    let dirs = InstallDirs {
+        cores: root.join("cores"),
+        emulators: root.join("emulators"),
+        system: root.join("system"),
+    };
     let client = http_client().unwrap();
 
-    for package in [Package::LibretroCore("pcsx_rearmed"), Package::Pcsx2] {
+    for package in [
+        Package::LibretroCore("pcsx_rearmed"),
+        Package::LibretroCore("dolphin"),
+    ] {
         assert!(dirs.installed(package).is_none());
         let mut last = None;
         let path = install(package, &dirs, &client, |p| {
@@ -24,12 +31,27 @@ async fn installs_core_and_pcsx2() {
         .await
         .unwrap();
         let (done, total) = last.unwrap();
-        println!("{}: {} ({:.1} MB de {:?})", package.display_name(), path.display(), done as f64 / 1e6, total);
+        println!(
+            "{}: {} ({:.1} MB de {:?})",
+            package.display_name(),
+            path.display(),
+            done as f64 / 1e6,
+            total
+        );
         assert_eq!(dirs.installed(package), Some(path.clone()));
-        if package == Package::Pcsx2 {
-            assert!(path.parent().unwrap().join("portable.ini").exists(), "modo portable activado");
-        }
     }
-    assert!(!root.join("emulators").join(".downloads").read_dir().unwrap().any(|_| true), "sin restos de descarga");
+    assert!(
+        dirs.emulators.join("dolphin-emu").join("Sys").is_dir(),
+        "Dolphin trae sus archivos de apoyo"
+    );
+    assert!(
+        !root
+            .join("emulators")
+            .join(".downloads")
+            .read_dir()
+            .unwrap()
+            .any(|_| true),
+        "sin restos de descarga"
+    );
     std::fs::remove_dir_all(&root).ok();
 }

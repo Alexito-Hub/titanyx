@@ -2,6 +2,7 @@
 //! cuerpo `postcard` sobre un socket local (named pipe en Windows, UDS en Unix).
 //! Nunca pasan frames ni audio por aquí: solo control.
 
+pub mod controls;
 pub mod shm;
 
 use std::io::{self, Read, Write};
@@ -9,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 use interprocess::local_socket::{GenericNamespaced, Name, ToNsName};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+/// Variable de entorno que cambia la carpeta de datos (la heredan las partidas).
+pub const DATA_DIR_VAR: &str = "TITANYX_DATA_DIR";
 
 /// Tope defensivo: ningún mensaje de control necesita más de 64 KiB.
 const MAX_MESSAGE: u32 = 64 * 1024;
@@ -39,6 +43,16 @@ pub struct LaunchSpec {
     /// Opciones específicas para el núcleo (p. ej. skips de MAME/FBNeo).
     #[serde(default)]
     pub core_options: Vec<(String, String)>,
+    /// Botones del mando de cada jugador, ya resueltos para esta consola.
+    #[serde(default = "controls::default_gamepad_maps")]
+    pub gamepad_maps: Vec<controls::GamepadMap>,
+    /// Tipo de mando (`RETRO_DEVICE_*`) que se conecta al puerto de cada
+    /// jugador que juega. `None` deja lo que traiga el núcleo.
+    #[serde(default)]
+    pub port_device: Option<u32>,
+    /// Jugadores con teclas asignadas: juegan aunque no tengan mando.
+    #[serde(default)]
+    pub keyboard_players: [bool; controls::MAX_PLAYERS],
 }
 
 fn default_true() -> bool {
@@ -96,7 +110,11 @@ fn sanitize_save_stem(rom_path: &Path) -> String {
         })
         .collect();
     let clean = clean.trim().trim_matches('.');
-    if clean.is_empty() { "game".to_owned() } else { clean.to_owned() }
+    if clean.is_empty() {
+        "game".to_owned()
+    } else {
+        clean.to_owned()
+    }
 }
 
 impl LaunchSpec {
@@ -151,7 +169,10 @@ pub fn send<T: Serialize>(writer: &mut impl Write, message: &T) -> Result<(), Ip
     Ok(())
 }
 
-pub fn receive<T: DeserializeOwned>(reader: &mut impl Read, buffer: &mut Vec<u8>) -> Result<T, IpcError> {
+pub fn receive<T: DeserializeOwned>(
+    reader: &mut impl Read,
+    buffer: &mut Vec<u8>,
+) -> Result<T, IpcError> {
     let mut len = [0u8; 4];
     reader.read_exact(&mut len)?;
     let len = u32::from_le_bytes(len);

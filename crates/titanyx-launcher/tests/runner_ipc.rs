@@ -11,16 +11,26 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use titanyx_ipc::controls::default_gamepad_maps;
 use titanyx_ipc::{FromRunner, ToRunner};
 use titanyx_launcher::{Paths, RunnerLaunch, SessionEvent, System, launch_runner};
 
 fn bin_dir() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    target.join(if cfg!(debug_assertions) { "debug" } else { "release" })
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    target.join(if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    })
 }
 
-fn wait_for(session: &titanyx_launcher::GameSession, timeout: Duration, mut accept: impl FnMut(&SessionEvent) -> bool) -> SessionEvent {
+fn wait_for(
+    session: &titanyx_launcher::GameSession,
+    timeout: Duration,
+    mut accept: impl FnMut(&SessionEvent) -> bool,
+) -> SessionEvent {
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(event) = session.try_event() {
@@ -28,7 +38,10 @@ fn wait_for(session: &titanyx_launcher::GameSession, timeout: Duration, mut acce
                 return event;
             }
         }
-        assert!(Instant::now() < deadline, "tiempo agotado esperando un evento de la sesión");
+        assert!(
+            Instant::now() < deadline,
+            "tiempo agotado esperando un evento de la sesión"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -44,7 +57,10 @@ fn launcher_and_runner_talk_over_ipc() {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     ));
-    assert!(runner_exe.exists() && core.exists(), "compila antes: cargo build -p titanyx -p titanyx-testcore");
+    assert!(
+        runner_exe.exists() && core.exists(),
+        "compila antes: cargo build -p titanyx -p titanyx-testcore"
+    );
 
     let work = std::env::temp_dir().join(format!("titanyx-ipc-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
@@ -68,6 +84,9 @@ fn launcher_and_runner_talk_over_ipc() {
         volume_pct: 100,
         muted: false,
         core_options: Vec::new(),
+        gamepad_maps: default_gamepad_maps(),
+        keyboard_players: [true, false, false, false],
+        port_device: None,
     };
 
     let session = launch_runner(System::Snes, &runner, &paths, Arc::new(|| {})).unwrap();
@@ -103,12 +122,21 @@ fn launcher_and_runner_talk_over_ipc() {
     wait_for(&session, Duration::from_secs(5), |e| {
         matches!(e, SessionEvent::Runner(FromRunner::StateSaved { slot: 1 }))
     });
-    assert_eq!(std::fs::read(work.join("saves").join("dummy.state1.bin")).unwrap().len(), 16);
+    assert_eq!(
+        std::fs::read(work.join("saves").join("dummy.state1.bin"))
+            .unwrap()
+            .len(),
+        16
+    );
 
     // 3. Cierre ordenado: Quit → Exited (por IPC) → Exited (proceso, código 0).
     session.stop();
-    wait_for(&session, Duration::from_secs(5), |e| matches!(e, SessionEvent::Runner(FromRunner::Exited)));
-    match wait_for(&session, Duration::from_secs(5), |e| matches!(e, SessionEvent::Exited(_))) {
+    wait_for(&session, Duration::from_secs(5), |e| {
+        matches!(e, SessionEvent::Runner(FromRunner::Exited))
+    });
+    match wait_for(&session, Duration::from_secs(5), |e| {
+        matches!(e, SessionEvent::Exited(_))
+    }) {
         SessionEvent::Exited(status) => assert_eq!(status.and_then(|s| s.code()), Some(0)),
         other => panic!("evento inesperado: {other:?}"),
     }

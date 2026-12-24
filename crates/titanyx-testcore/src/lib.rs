@@ -147,17 +147,27 @@ pub unsafe extern "C" fn retro_get_system_av_info(info: *mut retro_system_av_inf
                 max_height: HEIGHT,
                 aspect_ratio: 4.0 / 3.0,
             },
-            timing: retro_system_timing { fps: FPS, sample_rate: SAMPLE_RATE },
+            timing: retro_system_timing {
+                fps: FPS,
+                sample_rate: SAMPLE_RATE,
+            },
         };
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn retro_load_game(_game: *const retro_game_info) -> bool {
-    let Some(environment) = callbacks().environment else { return false };
+    let Some(environment) = callbacks().environment else {
+        return false;
+    };
     let mut format = RETRO_PIXEL_FORMAT_XRGB8888;
     // SAFETY: SET_PIXEL_FORMAT espera un `*const c_uint`.
-    let accepted = unsafe { environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, (&raw mut format).cast::<c_void>()) };
+    let accepted = unsafe {
+        environment(
+            RETRO_ENVIRONMENT_SET_PIXEL_FORMAT,
+            (&raw mut format).cast::<c_void>(),
+        )
+    };
 
     // Registro con formato printf, como hacen los núcleos reales.
     let mut log = std::mem::MaybeUninit::<retro_log_callback>::uninit();
@@ -166,7 +176,13 @@ pub extern "C" fn retro_load_game(_game: *const retro_game_info) -> bool {
         // SAFETY: el frontend devolvió `true`, así que inicializó la estructura.
         let log = unsafe { log.assume_init() };
         // SAFETY: cadena de formato y argumento coinciden (%d ↔ c_int).
-        unsafe { (log.log)(1, c"Titanyx Test Core: juego cargado, %d pares de audio por frame".as_ptr(), AUDIO_FRAMES as std::ffi::c_int) };
+        unsafe {
+            (log.log)(
+                1,
+                c"Titanyx Test Core: juego cargado, %d pares de audio por frame".as_ptr(),
+                AUDIO_FRAMES as std::ffi::c_int,
+            )
+        };
     }
     accepted
 }
@@ -204,8 +220,10 @@ pub extern "C" fn retro_run() {
     let mut s = state();
     let s = &mut *s;
     s.frame += 1;
-    let dx = i32::from(pressed(RETRO_DEVICE_ID_JOYPAD_RIGHT)) - i32::from(pressed(RETRO_DEVICE_ID_JOYPAD_LEFT));
-    let dy = i32::from(pressed(RETRO_DEVICE_ID_JOYPAD_DOWN)) - i32::from(pressed(RETRO_DEVICE_ID_JOYPAD_UP));
+    let dx = i32::from(pressed(RETRO_DEVICE_ID_JOYPAD_RIGHT))
+        - i32::from(pressed(RETRO_DEVICE_ID_JOYPAD_LEFT));
+    let dy = i32::from(pressed(RETRO_DEVICE_ID_JOYPAD_DOWN))
+        - i32::from(pressed(RETRO_DEVICE_ID_JOYPAD_UP));
     s.x = (s.x + dx * SPEED).clamp(0, WIDTH as i32 - SQUARE);
     s.y = (s.y + dy * SPEED).clamp(0, HEIGHT as i32 - SQUARE);
 
@@ -229,12 +247,21 @@ pub extern "C" fn retro_run() {
     if env_frame("TITANYX_TESTCORE_HANG_AT", &HANG_AT) == Some(s.frame) {
         std::thread::sleep(std::time::Duration::from_secs(5));
     }
-    let big = env_frame("TITANYX_TESTCORE_BIG_FRAME_AT", &BIG_FRAME_AT).is_some_and(|at| s.frame >= at);
+    let big =
+        env_frame("TITANYX_TESTCORE_BIG_FRAME_AT", &BIG_FRAME_AT).is_some_and(|at| s.frame >= at);
 
     // SAFETY: los buffers viven en STATE (o en `big_frame`) durante toda la llamada.
     unsafe {
         if big {
-            let big_frame: Vec<u32> = (0..BIG_W * BIG_H).map(|i| if (i / BIG_W + i % BIG_W) % 64 < 32 { 0x00_40_80_c0 } else { 0x00_ff_ff_ff }).collect();
+            let big_frame: Vec<u32> = (0..BIG_W * BIG_H)
+                .map(|i| {
+                    if (i / BIG_W + i % BIG_W) % 64 < 32 {
+                        0x00_40_80_c0
+                    } else {
+                        0x00_ff_ff_ff
+                    }
+                })
+                .collect();
             video(big_frame.as_ptr().cast(), BIG_W, BIG_H, BIG_W as usize * 4);
         } else {
             video(s.pixels.as_ptr().cast(), WIDTH, HEIGHT, WIDTH as usize * 4);

@@ -151,7 +151,12 @@ impl Updater {
             });
         })?;
 
-        Ok(Self { state, last_release, close_requested, tx })
+        Ok(Self {
+            state,
+            last_release,
+            close_requested,
+            tx,
+        })
     }
 
     pub fn state(&self) -> UpdateState {
@@ -159,7 +164,10 @@ impl Updater {
     }
 
     pub fn available_release(&self) -> Option<ReleaseInfo> {
-        self.last_release.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.last_release
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn check_now(&self) {
@@ -180,7 +188,10 @@ fn set_state(slot: &Arc<Mutex<UpdateState>>, next: UpdateState, ctx: &egui::Cont
     ctx.request_repaint();
 }
 
-async fn fetch_latest_release(client: &reqwest::Client, current_version: &str) -> Result<Option<ReleaseInfo>, String> {
+async fn fetch_latest_release(
+    client: &reqwest::Client,
+    current_version: &str,
+) -> Result<Option<ReleaseInfo>, String> {
     let url = format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest");
     let resp = client
         .get(&url)
@@ -201,10 +212,16 @@ async fn fetch_latest_release(client: &reqwest::Client, current_version: &str) -
     parse_github_release(&body, current_version)
 }
 
-pub fn parse_github_release(json: &str, current_version: &str) -> Result<Option<ReleaseInfo>, String> {
-    let v: Value = serde_json::from_str(json).map_err(|e| format!("JSON de release inválido: {e}"))?;
+pub fn parse_github_release(
+    json: &str,
+    current_version: &str,
+) -> Result<Option<ReleaseInfo>, String> {
+    let v: Value =
+        serde_json::from_str(json).map_err(|e| format!("JSON de release inválido: {e}"))?;
     if v.get("draft").and_then(Value::as_bool).unwrap_or(false)
-        || v.get("prerelease").and_then(Value::as_bool).unwrap_or(false)
+        || v.get("prerelease")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     {
         return Ok(None);
     }
@@ -251,10 +268,16 @@ pub fn parse_github_release(json: &str, current_version: &str) -> Result<Option<
         }
     }
 
-    let (asset_name, download_url, size) = chosen
-        .ok_or_else(|| "La nueva release todavía no incluye el instalador .exe de Windows.".to_owned())?;
+    let (asset_name, download_url, size) = chosen.ok_or_else(|| {
+        "La nueva release todavía no incluye el instalador .exe de Windows.".to_owned()
+    })?;
 
-    let notes = v.get("body").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    let notes = v
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
     let html_url = v
         .get("html_url")
         .and_then(Value::as_str)
@@ -285,7 +308,13 @@ async fn download_verify_and_run(
     let safe_name: String = info
         .asset_name
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let final_path = dir.join(&safe_name);
     let part_path = dir.join(format!("{safe_name}.part"));
@@ -296,7 +325,10 @@ async fn download_verify_and_run(
         .await
         .map_err(|e| format!("Error descargando actualización: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("No se pudo descargar el instalador (HTTP {})", resp.status()));
+        return Err(format!(
+            "No se pudo descargar el instalador (HTTP {})",
+            resp.status()
+        ));
     }
     let total = resp.content_length().or(info.size);
     let mut file = tokio::fs::File::create(&part_path)
@@ -308,7 +340,11 @@ async fn download_verify_and_run(
 
     set_state(
         state,
-        UpdateState::Downloading { version: info.version.clone(), done: 0, total },
+        UpdateState::Downloading {
+            version: info.version.clone(),
+            done: 0,
+            total,
+        },
         ctx,
     );
 
@@ -321,7 +357,11 @@ async fn download_verify_and_run(
         if last_tick.elapsed() >= Duration::from_millis(100) {
             set_state(
                 state,
-                UpdateState::Downloading { version: info.version.clone(), done, total },
+                UpdateState::Downloading {
+                    version: info.version.clone(),
+                    done,
+                    total,
+                },
                 ctx,
             );
             last_tick = Instant::now();
@@ -357,7 +397,11 @@ async fn download_verify_and_run(
     Ok(())
 }
 
-pub fn verify_sha256_from_sums(sums_text: &str, asset_name: &str, file_path: &Path) -> Result<(), String> {
+pub fn verify_sha256_from_sums(
+    sums_text: &str,
+    asset_name: &str,
+    file_path: &Path,
+) -> Result<(), String> {
     let expected = sums_text.lines().find_map(|line| {
         let mut parts = line.split_whitespace();
         let hash = parts.next()?.trim().to_ascii_lowercase();
@@ -373,7 +417,8 @@ pub fn verify_sha256_from_sums(sums_text: &str, asset_name: &str, file_path: &Pa
         return Ok(());
     };
 
-    let mut file = File::open(file_path).map_err(|e| format!("No se pudo abrir el instalador para verificar hash: {e}"))?;
+    let mut file = File::open(file_path)
+        .map_err(|e| format!("No se pudo abrir el instalador para verificar hash: {e}"))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -388,7 +433,10 @@ pub fn verify_sha256_from_sums(sums_text: &str, asset_name: &str, file_path: &Pa
     let actual_hex = to_hex_lower(&hasher.finalize());
     if actual_hex != expected_hex {
         let _ = fs::remove_file(file_path);
-        return Err("La verificación SHA-256 del instalador falló; actualización cancelada por seguridad.".to_owned());
+        return Err(
+            "La verificación SHA-256 del instalador falló; actualización cancelada por seguridad."
+                .to_owned(),
+        );
     }
     Ok(())
 }
@@ -446,10 +494,15 @@ mod tests {
                 }
             ]
         }"#;
-        let info = parse_github_release(json, "0.2.0").unwrap().expect("debe detectar actualización");
+        let info = parse_github_release(json, "0.2.0")
+            .unwrap()
+            .expect("debe detectar actualización");
         assert_eq!(info.version, "0.3.0");
         assert_eq!(info.asset_name, "Titanyx-Setup-0.3.0.exe");
-        assert_eq!(info.sha256_url.as_deref(), Some("https://example.test/SHA256SUMS.txt"));
+        assert_eq!(
+            info.sha256_url.as_deref(),
+            Some("https://example.test/SHA256SUMS.txt")
+        );
 
         assert!(parse_github_release(json, "0.3.0").unwrap().is_none());
         assert!(parse_github_release(json, "0.4.0").unwrap().is_none());

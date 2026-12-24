@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+titanyx-ipc.workspace = true
 titanyx-libretro.workspace = true
 sdl3.workspace = true
 tracing.workspace = true

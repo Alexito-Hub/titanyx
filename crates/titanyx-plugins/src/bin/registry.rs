@@ -12,8 +12,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use titanyx_plugins::registry::sign_index;
 use ed25519_dalek::SigningKey;
+use titanyx_plugins::registry::sign_index;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -51,21 +51,34 @@ fn validate(paths: &[String]) -> Result<(), String> {
             }
         }
     }
-    if failed == 0 { Ok(()) } else { Err(format!("{failed} plugin(s) no válidos")) }
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(format!("{failed} plugin(s) no válidos"))
+    }
 }
 
 /// Fichero de clave: `<id>\n<64 hex de la clave privada>\n`.
 fn keygen(key_id: &str, out: &Path) -> Result<(), String> {
     if out.exists() {
-        return Err(format!("{} ya existe: no se sobrescribe una clave", out.display()));
+        return Err(format!(
+            "{} ya existe: no se sobrescribe una clave",
+            out.display()
+        ));
     }
     let mut secret = [0u8; 32];
     getrandom::fill(&mut secret).map_err(|e| format!("sin entropía del sistema: {e}"))?;
     let key = SigningKey::from_bytes(&secret);
     std::fs::write(out, format!("{key_id}\n{}\n", hex(&secret))).map_err(|e| e.to_string())?;
-    println!("clave privada en {} (guárdala como secreto del CI y bórrala del disco)", out.display());
+    println!(
+        "clave privada en {} (guárdala como secreto del CI y bórrala del disco)",
+        out.display()
+    );
     println!("clave pública para OFFICIAL_KEYS:");
-    println!("TrustedKey {{ id: \"{key_id}\", public_key: {:?} }}", key.verifying_key().to_bytes());
+    println!(
+        "TrustedKey {{ id: \"{key_id}\", public_key: {:?} }}",
+        key.verifying_key().to_bytes()
+    );
     Ok(())
 }
 
@@ -79,24 +92,33 @@ fn sign(index: &Path, key_file: &Path) -> Result<(), String> {
     let bytes = std::fs::read(index).map_err(|e| e.to_string())?;
     let signature = sign_index(&bytes, key_id.trim(), &SigningKey::from_bytes(&secret));
     let out = index.with_extension("json.sig");
-    std::fs::write(&out, serde_json::to_vec_pretty(&signature).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::write(
+        &out,
+        serde_json::to_vec_pretty(&signature).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
     println!("firmado: {}", out.display());
     Ok(())
 }
 
 fn build_index(plugins: &Path, out: &Path, base_url: &str) -> Result<(), String> {
-    use titanyx_plugins::registry::{IndexEntry, RegistryIndex, SCHEMA};
     use sha2::{Digest, Sha256};
+    use titanyx_plugins::registry::{IndexEntry, RegistryIndex, SCHEMA};
 
     let files = out.join("plugins");
     std::fs::create_dir_all(&files).map_err(|e| e.to_string())?;
     let mut entries = Vec::new();
-    let mut dirs: Vec<_> = std::fs::read_dir(plugins).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).collect();
+    let mut dirs: Vec<_> = std::fs::read_dir(plugins)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
     dirs.sort();
     for dir in dirs.into_iter().filter(|d| d.join("plugin.toml").is_file()) {
         let path = dir.join("plugin.toml");
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let text = String::from_utf8(bytes.clone()).map_err(|_| format!("{}: no es UTF-8", path.display()))?;
+        let text = String::from_utf8(bytes.clone())
+            .map_err(|_| format!("{}: no es UTF-8", path.display()))?;
         let manifest = match titanyx_plugins::parse_and_validate(&text) {
             Ok(manifest) => manifest,
             Err(titanyx_plugins::ParseOutcome::Invalid(issues)) => {
@@ -125,7 +147,13 @@ fn build_index(plugins: &Path, out: &Path, base_url: &str) -> Result<(), String>
         println!("ok    {} {}", manifest.id, manifest.version);
     }
     let revoked = std::fs::read_to_string(plugins.join("revoked.txt"))
-        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_owned).collect())
+        .map(|t| {
+            t.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default();
     let index = RegistryIndex {
         schema: SCHEMA,
@@ -135,7 +163,11 @@ fn build_index(plugins: &Path, out: &Path, base_url: &str) -> Result<(), String>
     };
     let json = serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?;
     std::fs::write(out.join("index.json"), json).map_err(|e| e.to_string())?;
-    println!("índice: {} plugins → {}", index.plugins.len(), out.join("index.json").display());
+    println!(
+        "índice: {} plugins → {}",
+        index.plugins.len(),
+        out.join("index.json").display()
+    );
     Ok(())
 }
 

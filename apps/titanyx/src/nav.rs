@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button, Gamepad};
+use titanyx_ipc::controls::PadInput;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
@@ -81,18 +82,27 @@ pub struct GamepadNav {
     sdl: Option<Sdl>,
     held: Option<(Nav, Instant)>,
     last_repeat: Instant,
+    /// Tras asignar un botón en Ajustes, no se navega hasta soltarlo todo.
+    wait_release: bool,
 }
 
 impl std::fmt::Debug for GamepadNav {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GamepadNav").field("active", &self.sdl.is_some()).finish()
+        f.debug_struct("GamepadNav")
+            .field("active", &self.sdl.is_some())
+            .finish()
     }
 }
 
 impl GamepadNav {
     /// Debe crearse en el hilo de la UI (el primero que inicializa SDL).
     pub fn new() -> Self {
-        let mut nav = Self { sdl: None, held: None, last_repeat: Instant::now() };
+        let mut nav = Self {
+            sdl: None,
+            held: None,
+            last_repeat: Instant::now(),
+            wait_release: false,
+        };
         // `TITANYX_NO_GAMEPAD=1`: sin mando (pruebas automáticas con teclado).
         if std::env::var_os("TITANYX_NO_GAMEPAD").is_none() {
             nav.resume();
@@ -123,7 +133,12 @@ impl GamepadNav {
             let sdl = sdl3::init()?;
             let subsystem = sdl.gamepad()?;
             let pump = sdl.event_pump()?;
-            Ok(Sdl { _sdl: sdl, subsystem, pump, pads: Vec::new() })
+            Ok(Sdl {
+                _sdl: sdl,
+                subsystem,
+                pump,
+                pads: Vec::new(),
+            })
         };
         match init() {
             Ok(sdl) => self.sdl = Some(sdl),
@@ -131,20 +146,31 @@ impl GamepadNav {
         }
     }
 
+    /// Lo que se está pulsando en cualquier mando, para asignarlo a un botón.
+    /// Sustituye a [`Self::poll`] mientras dura la asignación.
+    pub fn capture_input(&mut self) -> Option<PadInput> {
+        self.held = None;
+        self.wait_release = true;
+        let sdl = self.sdl.as_mut()?;
+        for event in sdl.pump.poll_iter() {
+            handle_hotplug(&event, &sdl.subsystem, &mut sdl.pads);
+        }
+        sdl.pads.iter().find_map(titanyx_input::pressed_input)
+    }
+
     /// Lee eventos de SDL y los traduce a acciones de navegación.
     pub fn poll(&mut self, focused: bool) -> Vec<Nav> {
-        let Some(sdl) = &mut self.sdl else { return Vec::new() };
+        if self.wait_release {
+            self.wait_release = self.capture_input().is_some();
+            return Vec::new();
+        }
+        let Some(sdl) = &mut self.sdl else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         for event in sdl.pump.poll_iter() {
+            handle_hotplug(&event, &sdl.subsystem, &mut sdl.pads);
             match event {
-                Event::GamepadAdded { which, .. } => {
-                    if let Ok(pad) = sdl.subsystem.open(which) {
-                        sdl.pads.push(pad);
-                    }
-                }
-                Event::GamepadRemoved { which, .. } => {
-                    sdl.pads.retain(|p| p.id().ok() != Some(which));
-                }
                 Event::GamepadButtonDown { button, .. } if focused => {
                     let nav = match button {
                         Button::South => Some(Nav::Confirm),
@@ -166,7 +192,10 @@ impl GamepadNav {
                     }
                 }
                 Event::GamepadButtonUp { button, .. } => {
-                    if matches!(button, Button::DPadLeft | Button::DPadRight | Button::DPadUp | Button::DPadDown) {
+                    if matches!(
+                        button,
+                        Button::DPadLeft | Button::DPadRight | Button::DPadUp | Button::DPadDown
+                    ) {
                         self.held = None;
                     }
                 }
@@ -177,7 +206,9 @@ impl GamepadNav {
         // Stick izquierdo: dirección dominante, con la misma repetición.
         let stick = sdl.pads.iter().find_map(|pad| {
             let (x, y) = (pad.axis(Axis::LeftX), pad.axis(Axis::LeftY));
-            if x.unsigned_abs() < STICK_THRESHOLD as u16 && y.unsigned_abs() < STICK_THRESHOLD as u16 {
+            if x.unsigned_abs() < STICK_THRESHOLD as u16
+                && y.unsigned_abs() < STICK_THRESHOLD as u16
+            {
                 return None;
             }
             Some(if x.unsigned_abs() > y.unsigned_abs() {
@@ -213,11 +244,29 @@ impl GamepadNav {
     fn dpad_held(&self) -> bool {
         self.sdl.as_ref().is_some_and(|sdl| {
             sdl.pads.iter().any(|p| {
-                [Button::DPadLeft, Button::DPadRight, Button::DPadUp, Button::DPadDown]
-                    .into_iter()
-                    .any(|b| p.button(b))
+                [
+                    Button::DPadLeft,
+                    Button::DPadRight,
+                    Button::DPadUp,
+                    Button::DPadDown,
+                ]
+                .into_iter()
+                .any(|b| p.button(b))
             })
         })
+    }
+}
+
+/// Abre los mandos que se conectan y suelta los que se van.
+fn handle_hotplug(event: &Event, subsystem: &sdl3::GamepadSubsystem, pads: &mut Vec<Gamepad>) {
+    match event {
+        Event::GamepadAdded { which, .. } => {
+            if let Ok(pad) = subsystem.open(*which) {
+                pads.push(pad);
+            }
+        }
+        Event::GamepadRemoved { which, .. } => pads.retain(|p| p.id().ok() != Some(*which)),
+        _ => {}
     }
 }
 

@@ -2,10 +2,10 @@
 //! título del juego elegido encima y una barra de acción limpia debajo
 //! («Jugar», metadatos de formato/tamaño sin rutas y «Eliminar» con confirmación).
 
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use titanyx_installer::Package;
 use titanyx_launcher::arcade::{ArcadeEngine, AuditStatus};
 use titanyx_launcher::{System, detect::clean_display_title};
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use super::home::{engine_name, install_progress_text, system_facts, system_title};
 use super::theme::{self, display, font};
@@ -67,7 +67,10 @@ impl App {
             header_actions.push(HeaderAction::SearchPlugin);
         }
 
-        let selected_idx = self.system_view.selected.min(self.games.len().saturating_sub(1));
+        let selected_idx = self
+            .system_view
+            .selected
+            .min(self.games.len().saturating_sub(1));
         let selected_game = self.games.get(selected_idx).cloned();
         let mut bottom_actions = Vec::new();
         if let Some(ref g) = selected_game {
@@ -96,7 +99,8 @@ impl App {
                 self.system_view.focus = SystemFocus::Games;
             }
             SystemFocus::Actions(i) if i >= bottom_actions.len() => {
-                self.system_view.focus = SystemFocus::Actions(bottom_actions.len().saturating_sub(1));
+                self.system_view.focus =
+                    SystemFocus::Actions(bottom_actions.len().saturating_sub(1));
             }
             _ => {}
         }
@@ -120,7 +124,8 @@ impl App {
                     self.system_view.focus = SystemFocus::Header(i.saturating_sub(1));
                 }
                 (SystemFocus::Header(i), Nav::Right) => {
-                    self.system_view.focus = SystemFocus::Header((i + 1).min(header_actions.len() - 1));
+                    self.system_view.focus =
+                        SystemFocus::Header((i + 1).min(header_actions.len() - 1));
                 }
                 (SystemFocus::Header(_), Nav::Down) => {
                     self.system_view.focus = SystemFocus::Games;
@@ -195,7 +200,8 @@ impl App {
                     self.system_view.focus = SystemFocus::Actions(i.saturating_sub(1));
                 }
                 (SystemFocus::Actions(i), Nav::Right) => {
-                    self.system_view.focus = SystemFocus::Actions((i + 1).min(bottom_actions.len().saturating_sub(1)));
+                    self.system_view.focus =
+                        SystemFocus::Actions((i + 1).min(bottom_actions.len().saturating_sub(1)));
                 }
                 (SystemFocus::Actions(_), Nav::Secondary) => {
                     if let Some(ref game) = selected_game {
@@ -247,9 +253,19 @@ impl App {
 
         // Cabecera: volver, fabricante y nombre del sistema; acciones limpias a la derecha.
         let back_center = Pos2::new(area.left() + 64.0, area.top() + 56.0);
-        let back = ui.interact(Rect::from_center_size(back_center, Vec2::splat(44.0)), egui::Id::unique("back"), Sense::click());
-        let hover = ui.ctx().animate_bool_with_time(back.id, back.hovered(), 0.12);
-        painter.circle_filled(back_center, 22.0, theme::lerp_color(Color32::from_black_alpha(90), theme::surface_hi(), hover));
+        let back = ui.interact(
+            Rect::from_center_size(back_center, Vec2::splat(44.0)),
+            egui::Id::unique("back"),
+            Sense::click(),
+        );
+        let hover = ui
+            .ctx()
+            .animate_bool_with_time(back.id, back.hovered(), 0.12);
+        painter.circle_filled(
+            back_center,
+            22.0,
+            theme::lerp_color(Color32::from_black_alpha(90), theme::surface_hi(), hover),
+        );
         let back_stroke = if header_focus == Some(HeaderAction::Back) {
             Stroke::new(2.0, theme::accent())
         } else {
@@ -257,54 +273,148 @@ impl App {
         };
         painter.circle_stroke(back_center, 22.0, back_stroke);
         let chevron = Stroke::new(2.4, theme::text());
-        painter.line_segment([back_center + Vec2::new(4.0, -8.0), back_center + Vec2::new(-4.0, 0.0)], chevron);
-        painter.line_segment([back_center + Vec2::new(-4.0, 0.0), back_center + Vec2::new(4.0, 8.0)], chevron);
+        painter.line_segment(
+            [
+                back_center + Vec2::new(4.0, -8.0),
+                back_center + Vec2::new(-4.0, 0.0),
+            ],
+            chevron,
+        );
+        painter.line_segment(
+            [
+                back_center + Vec2::new(-4.0, 0.0),
+                back_center + Vec2::new(4.0, 8.0),
+            ],
+            chevron,
+        );
         if back.clicked() {
             return self.go_home();
         }
         let (maker, year, _) = system_facts(system);
-        painter.text(back_center + Vec2::new(40.0, -14.0), Align2::LEFT_CENTER, format!("{maker}  ·  {year}"), display(13.0), theme::accent());
-        painter.text(back_center + Vec2::new(39.0, 10.0), Align2::LEFT_CENTER, system_title(system), display(32.0), theme::text());
+        painter.text(
+            back_center + Vec2::new(40.0, -14.0),
+            Align2::LEFT_CENTER,
+            format!("{maker}  ·  {year}"),
+            display(13.0),
+            theme::accent(),
+        );
+        painter.text(
+            back_center + Vec2::new(39.0, 10.0),
+            Align2::LEFT_CENTER,
+            system_title(system),
+            display(32.0),
+            theme::text(),
+        );
 
         let mut right_edge = area.right() - 56.0;
         if let Some(first_local) = first_local {
-            let btn = Rect::from_min_size(Pos2::new(right_edge - 154.0, back_center.y - 19.0), Vec2::new(154.0, 38.0));
-            if header_pill(ui, &painter, btn, "Buscar juegos…", true, header_focus == Some(HeaderAction::SearchPlugin), egui::Id::unique("sys-search-plugin")) {
+            let btn = Rect::from_min_size(
+                Pos2::new(right_edge - 154.0, back_center.y - 19.0),
+                Vec2::new(154.0, 38.0),
+            );
+            if header_pill(
+                ui,
+                &painter,
+                btn,
+                "Buscar juegos…",
+                true,
+                header_focus == Some(HeaderAction::SearchPlugin),
+                egui::Id::unique("sys-search-plugin"),
+            ) {
                 self.open_local_plugin(first_local.manifest.id, Some(system));
                 return;
             }
             right_edge = btn.left() - 10.0;
         }
-        let load_label = if system == System::Ps4 { "+ Cargar carpeta" } else { "+ Cargar juego" };
-        let load_btn = Rect::from_min_size(Pos2::new(right_edge - 148.0, back_center.y - 19.0), Vec2::new(148.0, 38.0));
-        if header_pill(ui, &painter, load_btn, load_label, false, header_focus == Some(HeaderAction::LoadGame), egui::Id::unique("sys-load-game")) {
+        let load_label = if system == System::Ps4 {
+            "+ Cargar carpeta"
+        } else {
+            "+ Cargar juego"
+        };
+        let load_btn = Rect::from_min_size(
+            Pos2::new(right_edge - 148.0, back_center.y - 19.0),
+            Vec2::new(148.0, 38.0),
+        );
+        if header_pill(
+            ui,
+            &painter,
+            load_btn,
+            load_label,
+            false,
+            header_focus == Some(HeaderAction::LoadGame),
+            egui::Id::unique("sys-load-game"),
+        ) {
             self.import_games_dialog(Some(system));
         }
         let mut counter_right = load_btn.left() - 18.0;
         let mut next_right = load_btn.left() - 10.0;
         if show_ps2_bios {
-            let bios_btn = Rect::from_min_size(Pos2::new(next_right - 136.0, back_center.y - 19.0), Vec2::new(136.0, 38.0));
-            if header_pill(ui, &painter, bios_btn, "+ Cargar BIOS", true, header_focus == Some(HeaderAction::Ps2Bios), egui::Id::unique("sys-load-ps2-bios")) {
+            let bios_btn = Rect::from_min_size(
+                Pos2::new(next_right - 136.0, back_center.y - 19.0),
+                Vec2::new(136.0, 38.0),
+            );
+            if header_pill(
+                ui,
+                &painter,
+                bios_btn,
+                "+ Cargar BIOS",
+                true,
+                header_focus == Some(HeaderAction::Ps2Bios),
+                egui::Id::unique("sys-load-ps2-bios"),
+            ) {
                 self.install_ps2_bios_dialog();
             }
             counter_right = bios_btn.left() - 18.0;
         } else if system == System::Ps3 {
-            let pkg_btn = Rect::from_min_size(Pos2::new(next_right - 124.0, back_center.y - 19.0), Vec2::new(124.0, 38.0));
-            if header_pill(ui, &painter, pkg_btn, "+ PKG / RAP", false, header_focus == Some(HeaderAction::Ps3PkgRap), egui::Id::unique("sys-ps3-pkg")) {
+            let pkg_btn = Rect::from_min_size(
+                Pos2::new(next_right - 124.0, back_center.y - 19.0),
+                Vec2::new(124.0, 38.0),
+            );
+            if header_pill(
+                ui,
+                &painter,
+                pkg_btn,
+                "+ PKG / RAP",
+                false,
+                header_focus == Some(HeaderAction::Ps3PkgRap),
+                egui::Id::unique("sys-ps3-pkg"),
+            ) {
                 self.install_ps3_pkg_rap_dialog();
             }
             next_right = pkg_btn.left() - 10.0;
             counter_right = pkg_btn.left() - 18.0;
             if show_ps3_fw {
-                let fw_btn = Rect::from_min_size(Pos2::new(next_right - 150.0, back_center.y - 19.0), Vec2::new(150.0, 38.0));
-                if header_pill(ui, &painter, fw_btn, "Instalar firmware", true, header_focus == Some(HeaderAction::InstallPs3Fw), egui::Id::unique("sys-ps3-fw")) {
+                let fw_btn = Rect::from_min_size(
+                    Pos2::new(next_right - 150.0, back_center.y - 19.0),
+                    Vec2::new(150.0, 38.0),
+                );
+                if header_pill(
+                    ui,
+                    &painter,
+                    fw_btn,
+                    "Instalar firmware",
+                    true,
+                    header_focus == Some(HeaderAction::InstallPs3Fw),
+                    egui::Id::unique("sys-ps3-fw"),
+                ) {
                     self.install_ps3_firmware();
                 }
                 counter_right = fw_btn.left() - 18.0;
             }
         } else if system == System::Ps4 {
-            let mod_btn = Rect::from_min_size(Pos2::new(next_right - 144.0, back_center.y - 19.0), Vec2::new(144.0, 38.0));
-            if header_pill(ui, &painter, mod_btn, "+ Módulos PS4", true, header_focus == Some(HeaderAction::Ps4Mods), egui::Id::unique("sys-ps4-mods")) {
+            let mod_btn = Rect::from_min_size(
+                Pos2::new(next_right - 144.0, back_center.y - 19.0),
+                Vec2::new(144.0, 38.0),
+            );
+            if header_pill(
+                ui,
+                &painter,
+                mod_btn,
+                "+ Módulos PS4",
+                true,
+                header_focus == Some(HeaderAction::Ps4Mods),
+                egui::Id::unique("sys-ps4-mods"),
+            ) {
                 self.install_ps4_modules_dialog();
             }
             counter_right = mod_btn.left() - 18.0;
@@ -314,13 +424,31 @@ impl App {
         let counter = if games == 0 {
             engine_name(system)
         } else {
-            format!("{} / {games}  ·  {}", self.system_view.selected + 1, engine_name(system))
+            format!(
+                "{} / {games}  ·  {}",
+                self.system_view.selected + 1,
+                engine_name(system)
+            )
         };
-        painter.text(Pos2::new(counter_right, back_center.y), Align2::RIGHT_CENTER, counter, font(15.0), theme::muted());
+        painter.text(
+            Pos2::new(counter_right, back_center.y),
+            Align2::RIGHT_CENTER,
+            counter,
+            font(15.0),
+            theme::muted(),
+        );
 
         let mut y = area.top() + 110.0;
         if !self.is_installed(system) {
-            y = self.install_card(ui, system.package(), Rect::from_min_size(Pos2::new(area.left() + 56.0, y), Vec2::new(area.width() - 112.0, 92.0)), time);
+            y = self.install_card(
+                ui,
+                system.package(),
+                Rect::from_min_size(
+                    Pos2::new(area.left() + 56.0, y),
+                    Vec2::new(area.width() - 112.0, 92.0),
+                ),
+                time,
+            );
             y += 14.0;
         } else if system == System::Ps3
             && !self.has_ps3_firmware()
@@ -329,12 +457,28 @@ impl App {
                 Some(InstallState::Queued | InstallState::Running(_) | InstallState::Failed(_))
             )
         {
-            y = self.install_card(ui, Package::Ps3Firmware, Rect::from_min_size(Pos2::new(area.left() + 56.0, y), Vec2::new(area.width() - 112.0, 92.0)), time);
+            y = self.install_card(
+                ui,
+                Package::Ps3Firmware,
+                Rect::from_min_size(
+                    Pos2::new(area.left() + 56.0, y),
+                    Vec2::new(area.width() - 112.0, 92.0),
+                ),
+                time,
+            );
             y += 14.0;
         } else if system == System::Arcade {
             for &pkg in system.extra_packages() {
                 if matches!(self.installs.state(pkg), Some(InstallState::Running(_))) {
-                    y = self.install_card(ui, pkg, Rect::from_min_size(Pos2::new(area.left() + 56.0, y), Vec2::new(area.width() - 112.0, 92.0)), time);
+                    y = self.install_card(
+                        ui,
+                        pkg,
+                        Rect::from_min_size(
+                            Pos2::new(area.left() + 56.0, y),
+                            Vec2::new(area.width() - 112.0, 92.0),
+                        ),
+                        time,
+                    );
                     y += 14.0;
                     break;
                 }
@@ -342,13 +486,31 @@ impl App {
         }
         let vault_snap = self.vault.snapshot();
         if vault_snap.busy {
-            y = vault_progress_card(&painter, Rect::from_min_size(Pos2::new(area.left() + 56.0, y), Vec2::new(area.width() - 112.0, 68.0)), &vault_snap.progress_text, vault_snap.fraction, time);
+            y = vault_progress_card(
+                &painter,
+                Rect::from_min_size(
+                    Pos2::new(area.left() + 56.0, y),
+                    Vec2::new(area.width() - 112.0, 68.0),
+                ),
+                &vault_snap.progress_text,
+                vault_snap.fraction,
+                time,
+            );
             y += 14.0;
-        } else if (system == System::Ps2 && self.has_ps2_bios()) || (system == System::Ps3 && self.has_ps3_firmware()) {
+        } else if (system == System::Ps2 && self.has_ps2_bios())
+            || (system == System::Ps3 && self.has_ps3_firmware())
+        {
             // Requisito ya instalado: ocultar tarjeta de aviso.
         } else if system == System::Ps4 && self.ps4_sys_modules_status().total_sprx > 0 {
-            let text = "shadPS4 es experimental: carga juegos PS4 en carpeta (CUSAxxxxx con eboot.bin y sce_sys/param.sfo).";
-            y = note_card(&painter, Rect::from_min_size(Pos2::new(area.left() + 56.0, y), Vec2::new(area.width() - 112.0, 0.0)), text);
+            let text = "PS4 es experimental: carga los juegos en carpeta (CUSAxxxxx con eboot.bin y sce_sys/param.sfo).";
+            y = note_card(
+                &painter,
+                Rect::from_min_size(
+                    Pos2::new(area.left() + 56.0, y),
+                    Vec2::new(area.width() - 112.0, 0.0),
+                ),
+                text,
+            );
             y += 14.0;
         } else if let Some(note) = system.user_requirement() {
             let text = if system == System::Ps2 {
@@ -356,11 +518,21 @@ impl App {
             } else {
                 note
             };
-            y = note_card(&painter, Rect::from_min_size(Pos2::new(area.left() + 56.0, y), Vec2::new(area.width() - 112.0, 0.0)), text);
+            y = note_card(
+                &painter,
+                Rect::from_min_size(
+                    Pos2::new(area.left() + 56.0, y),
+                    Vec2::new(area.width() - 112.0, 0.0),
+                ),
+                text,
+            );
             y += 14.0;
         }
 
-        let content = Rect::from_min_max(Pos2::new(area.left(), y), Pos2::new(area.right(), area.bottom() - 8.0));
+        let content = Rect::from_min_max(
+            Pos2::new(area.left(), y),
+            Pos2::new(area.right(), area.bottom() - 8.0),
+        );
         if self.games.is_empty() {
             self.empty_state(ui, content, system);
             return;
@@ -375,38 +547,87 @@ impl App {
         let (title, detail, fraction, failed) = match self.installs.state(package) {
             Some(InstallState::Running(progress)) => {
                 let fraction = match progress {
-                    titanyx_installer::Progress::Downloading { done, total: Some(total) } if total > 0 => {
-                        Some(done as f32 / total as f32)
-                    }
+                    titanyx_installer::Progress::Downloading {
+                        done,
+                        total: Some(total),
+                    } if total > 0 => Some(done as f32 / total as f32),
                     _ => None,
                 };
-                (format!("Preparando {name}"), install_progress_text(&name, &progress), fraction, false)
+                (
+                    format!("Preparando {name}"),
+                    install_progress_text(&name, &progress),
+                    fraction,
+                    false,
+                )
             }
-            Some(InstallState::Failed(error)) => (format!("No se pudo instalar {name}"), error, Some(0.0), true),
-            Some(InstallState::Done(_)) => (format!("{name} instalado"), "Listo".to_owned(), Some(1.0), false),
-            _ => (format!("Preparando {name}"), "En cola…".to_owned(), None, false),
+            Some(InstallState::Failed(error)) => (
+                format!("No se pudo instalar {name}"),
+                error,
+                Some(0.0),
+                true,
+            ),
+            Some(InstallState::Done(_)) => (
+                format!("{name} instalado"),
+                "Listo".to_owned(),
+                Some(1.0),
+                false,
+            ),
+            _ => (
+                format!("Preparando {name}"),
+                "En cola…".to_owned(),
+                None,
+                false,
+            ),
         };
         let left = rect.left() + 24.0;
-        painter.text(Pos2::new(left, rect.top() + 20.0), Align2::LEFT_TOP, title, font(19.0), theme::text());
+        painter.text(
+            Pos2::new(left, rect.top() + 20.0),
+            Align2::LEFT_TOP,
+            title,
+            font(19.0),
+            theme::text(),
+        );
         let detail = theme::elide(&painter, &detail, &font(14.0), rect.width() - 220.0);
         painter.text(
             Pos2::new(left, rect.top() + 48.0),
             Align2::LEFT_TOP,
             detail,
             font(14.0),
-            if failed { theme::DANGER } else { theme::muted() },
+            if failed {
+                theme::DANGER
+            } else {
+                theme::muted()
+            },
         );
         if failed {
-            let button = Rect::from_min_size(Pos2::new(rect.right() - 170.0, rect.center().y - 20.0), Vec2::new(146.0, 40.0));
+            let button = Rect::from_min_size(
+                Pos2::new(rect.right() - 170.0, rect.center().y - 20.0),
+                Vec2::new(146.0, 40.0),
+            );
             let response = ui.interact(button, egui::Id::unique("retry"), Sense::click());
-            let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
-            painter.rect_filled(button, 20, theme::lerp_color(theme::surface_hi(), theme::accent(), 0.3 + 0.4 * hover));
-            painter.text(button.center(), Align2::CENTER_CENTER, "Reintentar", font(15.0), theme::text());
+            let hover = ui
+                .ctx()
+                .animate_bool_with_time(response.id, response.hovered(), 0.12);
+            painter.rect_filled(
+                button,
+                20,
+                theme::lerp_color(theme::surface_hi(), theme::accent(), 0.3 + 0.4 * hover),
+            );
+            painter.text(
+                button.center(),
+                Align2::CENTER_CENTER,
+                "Reintentar",
+                font(15.0),
+                theme::text(),
+            );
             if response.clicked() {
                 self.installs.request(package);
             }
         } else {
-            let bar = Rect::from_min_size(Pos2::new(left, rect.bottom() - 22.0), Vec2::new(rect.width() - 48.0, 8.0));
+            let bar = Rect::from_min_size(
+                Pos2::new(left, rect.bottom() - 22.0),
+                Vec2::new(rect.width() - 48.0, 8.0),
+            );
             theme::progress_bar(&painter, bar, fraction, time);
         }
         rect.bottom()
@@ -426,14 +647,33 @@ impl App {
                 ),
             )
         };
-        painter.text(center, Align2::CENTER_CENTER, title, font(24.0), theme::text());
-        painter.text(center + Vec2::new(0.0, 36.0), Align2::CENTER_CENTER, body, font(15.0), theme::muted());
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            title,
+            font(24.0),
+            theme::text(),
+        );
+        painter.text(
+            center + Vec2::new(0.0, 36.0),
+            Align2::CENTER_CENTER,
+            body,
+            font(15.0),
+            theme::muted(),
+        );
 
         let games_focus = self.system_view.focus == SystemFocus::Games;
         if let Some(first_local) = self.installed_local_plugins.first().cloned() {
-            let left_btn = Rect::from_center_size(center + Vec2::new(-122.0, 96.0), Vec2::new(224.0, 48.0));
-            let resp_load = ui.interact(left_btn, egui::Id::unique("empty-load-game"), Sense::click());
-            let hover_load = ui.ctx().animate_bool_with_time(resp_load.id, resp_load.hovered(), 0.12);
+            let left_btn =
+                Rect::from_center_size(center + Vec2::new(-122.0, 96.0), Vec2::new(224.0, 48.0));
+            let resp_load = ui.interact(
+                left_btn,
+                egui::Id::unique("empty-load-game"),
+                Sense::click(),
+            );
+            let hover_load =
+                ui.ctx()
+                    .animate_bool_with_time(resp_load.id, resp_load.hovered(), 0.12);
             theme::gradient_rect(
                 &painter,
                 left_btn,
@@ -442,36 +682,84 @@ impl App {
                 theme::accent_deep(),
             );
             if games_focus && self.system_view.empty_selected == 0 {
-                painter.rect_stroke(left_btn.expand(3.0), 26, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+                painter.rect_stroke(
+                    left_btn.expand(3.0),
+                    26,
+                    Stroke::new(2.0, theme::accent()),
+                    egui::StrokeKind::Outside,
+                );
             }
-            painter.text(left_btn.center(), Align2::CENTER_CENTER, "+ Cargar juego…", font(16.0), theme::bg());
+            painter.text(
+                left_btn.center(),
+                Align2::CENTER_CENTER,
+                "+ Cargar juego…",
+                font(16.0),
+                theme::bg(),
+            );
             if resp_load.clicked() {
                 self.import_games_dialog(Some(system));
             }
 
-            let right_btn = Rect::from_center_size(center + Vec2::new(122.0, 96.0), Vec2::new(224.0, 48.0));
-            let resp_src = ui.interact(right_btn, egui::Id::unique("empty-search-plugin"), Sense::click());
-            let hover_src = ui.ctx().animate_bool_with_time(resp_src.id, resp_src.hovered(), 0.12);
-            painter.rect_filled(right_btn, 24, theme::lerp_color(theme::surface_hi(), theme::line(), hover_src));
+            let right_btn =
+                Rect::from_center_size(center + Vec2::new(122.0, 96.0), Vec2::new(224.0, 48.0));
+            let resp_src = ui.interact(
+                right_btn,
+                egui::Id::unique("empty-search-plugin"),
+                Sense::click(),
+            );
+            let hover_src = ui
+                .ctx()
+                .animate_bool_with_time(resp_src.id, resp_src.hovered(), 0.12);
+            painter.rect_filled(
+                right_btn,
+                24,
+                theme::lerp_color(theme::surface_hi(), theme::line(), hover_src),
+            );
             let stroke = if games_focus && self.system_view.empty_selected == 1 {
                 Stroke::new(2.0, theme::accent())
             } else {
                 Stroke::new(1.0, theme::accent().gamma_multiply(0.5))
             };
             painter.rect_stroke(right_btn, 24, stroke, egui::StrokeKind::Inside);
-            painter.text(right_btn.center(), Align2::CENTER_CENTER, "Buscar juegos…", font(16.0), theme::text());
+            painter.text(
+                right_btn.center(),
+                Align2::CENTER_CENTER,
+                "Buscar juegos…",
+                font(16.0),
+                theme::text(),
+            );
             if resp_src.clicked() {
                 self.open_local_plugin(first_local.manifest.id, Some(system));
             }
         } else {
-            let button = Rect::from_center_size(center + Vec2::new(0.0, 96.0), Vec2::new(230.0, 48.0));
+            let button =
+                Rect::from_center_size(center + Vec2::new(0.0, 96.0), Vec2::new(230.0, 48.0));
             let response = ui.interact(button, egui::Id::unique("empty-load-only"), Sense::click());
-            let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
-            theme::gradient_rect(&painter, button, 24.0, theme::lerp_color(theme::accent(), Color32::WHITE, 0.1 * hover), theme::accent_deep());
+            let hover = ui
+                .ctx()
+                .animate_bool_with_time(response.id, response.hovered(), 0.12);
+            theme::gradient_rect(
+                &painter,
+                button,
+                24.0,
+                theme::lerp_color(theme::accent(), Color32::WHITE, 0.1 * hover),
+                theme::accent_deep(),
+            );
             if games_focus {
-                painter.rect_stroke(button.expand(3.0), 26, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+                painter.rect_stroke(
+                    button.expand(3.0),
+                    26,
+                    Stroke::new(2.0, theme::accent()),
+                    egui::StrokeKind::Outside,
+                );
             }
-            painter.text(button.center(), Align2::CENTER_CENTER, "+ Cargar juego…", font(16.0), theme::bg());
+            painter.text(
+                button.center(),
+                Align2::CENTER_CENTER,
+                "+ Cargar juego…",
+                font(16.0),
+                theme::bg(),
+            );
             if response.clicked() {
                 self.import_games_dialog(Some(system));
             }
@@ -505,9 +793,18 @@ impl App {
         let game = self.games[selected].clone();
         let display_title = clean_display_title(&game.title, &game.system);
         let title = theme::elide(&painter, &display_title, &display(30.0), visible_w);
-        painter.text(Pos2::new(area.left() + margin, area.top() + 26.0), Align2::LEFT_CENTER, title, display(30.0), theme::text());
+        painter.text(
+            Pos2::new(area.left() + margin, area.top() + 26.0),
+            Align2::LEFT_CENTER,
+            title,
+            display(30.0),
+            theme::text(),
+        );
 
-        let clip = Rect::from_min_max(Pos2::new(area.left(), row_top - 24.0), Pos2::new(area.right(), row_top + card + 24.0));
+        let clip = Rect::from_min_max(
+            Pos2::new(area.left(), row_top - 24.0),
+            Pos2::new(area.right(), row_top + card + 24.0),
+        );
         let row_painter = painter.with_clip_rect(clip);
         let palette = theme::palette(system);
         let mut to_launch = None;
@@ -518,9 +815,14 @@ impl App {
             }
             let base = Rect::from_min_size(Pos2::new(x, row_top), Vec2::splat(card));
             let is_selected = index == selected;
-            let t = ctx.animate_bool_with_time(egui::Id::unique(("game", item.id)), is_selected, 0.16);
+            let t =
+                ctx.animate_bool_with_time(egui::Id::unique(("game", item.id)), is_selected, 0.16);
             let rect = Rect::from_center_size(base.center(), base.size() * (1.0 + 0.06 * t));
-            let response = ui.interact(base.intersect(clip), egui::Id::unique(("game-hit", item.id)), Sense::click());
+            let response = ui.interact(
+                base.intersect(clip),
+                egui::Id::unique(("game-hit", item.id)),
+                Sense::click(),
+            );
             if response.clicked() {
                 if is_selected {
                     to_launch = Some(item.clone());
@@ -541,7 +843,10 @@ impl App {
                 Some(texture) => {
                     let uv = theme::cover_uv(texture.resolution_vec2(), rect.size());
                     row_painter.rect_filled(rect, 18, theme::surface());
-                    egui::Image::new((texture.id(), rect.size())).uv(uv).corner_radius(18).paint_at(ui, rect);
+                    egui::Image::new((texture.id(), rect.size()))
+                        .uv(uv)
+                        .corner_radius(18)
+                        .paint_at(ui, rect);
                 }
                 None => {
                     let placeholder_title = clean_display_title(&item.title, &item.system);
@@ -560,10 +865,12 @@ impl App {
         let bar_y = row_top + card + 44.0;
         let installed = self.is_installed(system);
         let (has_auto_state, has_srm) = self.cached_game_save_status(system, &game);
-        let is_libretro = matches!(system.backend(), titanyx_launcher::Backend::Libretro { .. });
         let mut launch_fresh = false;
 
-        let play = Rect::from_min_size(Pos2::new(area.left() + margin, bar_y), Vec2::new(210.0, 56.0));
+        let play = Rect::from_min_size(
+            Pos2::new(area.left() + margin, bar_y),
+            Vec2::new(210.0, 56.0),
+        );
         let label = if !installed {
             "Instalar y jugar"
         } else if has_auto_state {
@@ -587,7 +894,10 @@ impl App {
 
         let mut info_x = play.right() + 26.0;
         if installed && has_auto_state && self.session.is_none() {
-            let fresh_rect = Rect::from_min_size(Pos2::new(play.right() + 14.0, bar_y + 9.0), Vec2::new(144.0, 38.0));
+            let fresh_rect = Rect::from_min_size(
+                Pos2::new(play.right() + 14.0, bar_y + 9.0),
+                Vec2::new(144.0, 38.0),
+            );
             if header_pill(
                 ui,
                 &painter,
@@ -607,7 +917,10 @@ impl App {
         let right_x = area.right() - margin;
         let mut to_delete = false;
         let actions_left = if self.system_view.confirm_delete == Some(game.id) {
-            let cancel_rect = Rect::from_min_size(Pos2::new(right_x - 104.0, bar_y + 9.0), Vec2::new(104.0, 38.0));
+            let cancel_rect = Rect::from_min_size(
+                Pos2::new(right_x - 104.0, bar_y + 9.0),
+                Vec2::new(104.0, 38.0),
+            );
             if action_pill(
                 ui,
                 &painter,
@@ -621,7 +934,10 @@ impl App {
                 self.system_view.confirm_delete = None;
                 self.system_view.focus = SystemFocus::Games;
             }
-            let confirm_rect = Rect::from_min_size(Pos2::new(cancel_rect.left() - 134.0, bar_y + 9.0), Vec2::new(124.0, 38.0));
+            let confirm_rect = Rect::from_min_size(
+                Pos2::new(cancel_rect.left() - 134.0, bar_y + 9.0),
+                Vec2::new(124.0, 38.0),
+            );
             if action_pill(
                 ui,
                 &painter,
@@ -643,7 +959,10 @@ impl App {
             );
             confirm_rect.left() - 180.0
         } else {
-            let del_rect = Rect::from_min_size(Pos2::new(right_x - 122.0, bar_y + 9.0), Vec2::new(122.0, 38.0));
+            let del_rect = Rect::from_min_size(
+                Pos2::new(right_x - 122.0, bar_y + 9.0),
+                Vec2::new(122.0, 38.0),
+            );
             if action_pill(
                 ui,
                 &painter,
@@ -663,10 +982,22 @@ impl App {
         let avail_info = (actions_left - info_x).max(80.0);
         let fmt_badge = game_format_label(&game.path);
         let badge_w = (fmt_badge.len() as f32 * 8.5 + 20.0).max(46.0);
-        let badge_rect = Rect::from_min_size(Pos2::new(info_x, bar_y + 5.0), Vec2::new(badge_w, 24.0));
+        let badge_rect =
+            Rect::from_min_size(Pos2::new(info_x, bar_y + 5.0), Vec2::new(badge_w, 24.0));
         painter.rect_filled(badge_rect, 8, palette.top.gamma_multiply(0.22));
-        painter.rect_stroke(badge_rect, 8, Stroke::new(1.0, palette.top.gamma_multiply(0.65)), egui::StrokeKind::Inside);
-        painter.text(badge_rect.center(), Align2::CENTER_CENTER, &fmt_badge, font(12.0), theme::text());
+        painter.rect_stroke(
+            badge_rect,
+            8,
+            Stroke::new(1.0, palette.top.gamma_multiply(0.65)),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            badge_rect.center(),
+            Align2::CENTER_CENTER,
+            &fmt_badge,
+            font(12.0),
+            theme::text(),
+        );
 
         let mut meta_x = badge_rect.right() + 10.0;
         let arcade_audit = if system == System::Arcade {
@@ -682,9 +1013,16 @@ impl App {
                 format!("Motor: {}", preferred.label())
             };
             let eng_w = (eng_label.len() as f32 * 7.2 + 22.0).clamp(112.0, 210.0);
-            let eng_rect = Rect::from_min_size(Pos2::new(meta_x, bar_y + 5.0), Vec2::new(eng_w, 24.0));
-            let eng_resp = ui.interact(eng_rect, egui::Id::unique(("arcade-eng-pill", game.id)), Sense::click());
-            let eng_hover = ui.ctx().animate_bool_with_time(eng_resp.id, eng_resp.hovered(), 0.12);
+            let eng_rect =
+                Rect::from_min_size(Pos2::new(meta_x, bar_y + 5.0), Vec2::new(eng_w, 24.0));
+            let eng_resp = ui.interact(
+                eng_rect,
+                egui::Id::unique(("arcade-eng-pill", game.id)),
+                Sense::click(),
+            );
+            let eng_hover = ui
+                .ctx()
+                .animate_bool_with_time(eng_resp.id, eng_resp.hovered(), 0.12);
             let eng_focused = bottom_focus == Some(BottomAction::CycleArcadeEngine);
             painter.rect_filled(
                 eng_rect,
@@ -704,7 +1042,13 @@ impl App {
                 ),
                 egui::StrokeKind::Inside,
             );
-            painter.text(eng_rect.center(), Align2::CENTER_CENTER, &eng_label, font(11.5), theme::text());
+            painter.text(
+                eng_rect.center(),
+                Align2::CENTER_CENTER,
+                &eng_label,
+                font(11.5),
+                theme::text(),
+            );
             if eng_resp.clicked() || run_bottom == Some(BottomAction::CycleArcadeEngine) {
                 self.set_game_preferred_core(game.id, preferred.next_cycle());
             }
@@ -716,16 +1060,30 @@ impl App {
             {
                 let (c_label, c_col) = match compat.tier {
                     CompatTier::Playable => (compat.tier.label_es(), theme::accent()),
-                    CompatTier::Ingame => (compat.tier.label_es(), Color32::from_rgb(0x4C, 0xC9, 0xF0)),
+                    CompatTier::Ingame => {
+                        (compat.tier.label_es(), Color32::from_rgb(0x4C, 0xC9, 0xF0))
+                    }
                     CompatTier::MenusOrIntro => (compat.tier.label_es(), theme::WARN),
                     CompatTier::Broken => (compat.tier.label_es(), theme::DANGER),
                     CompatTier::Unknown => (compat.tier.label_es(), theme::muted()),
                 };
                 let cw = (c_label.len() as f32 * 7.5 + 18.0).max(74.0);
-                let crect = Rect::from_min_size(Pos2::new(meta_x, bar_y + 5.0), Vec2::new(cw, 24.0));
+                let crect =
+                    Rect::from_min_size(Pos2::new(meta_x, bar_y + 5.0), Vec2::new(cw, 24.0));
                 painter.rect_filled(crect, 8, c_col.gamma_multiply(0.18));
-                painter.rect_stroke(crect, 8, Stroke::new(1.0, c_col.gamma_multiply(0.65)), egui::StrokeKind::Inside);
-                painter.text(crect.center(), Align2::CENTER_CENTER, c_label, font(11.5), c_col);
+                painter.rect_stroke(
+                    crect,
+                    8,
+                    Stroke::new(1.0, c_col.gamma_multiply(0.65)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    crect.center(),
+                    Align2::CENTER_CENTER,
+                    c_label,
+                    font(11.5),
+                    c_col,
+                );
                 meta_x = crect.right() + 10.0;
             }
             None
@@ -751,26 +1109,43 @@ impl App {
         let (sub_text, sub_color) = if let Some(audit) = arcade_audit
             && audit.status != AuditStatus::Ready
         {
-            let col = if matches!(audit.status, AuditStatus::MissingBios(_) | AuditStatus::MissingParent(_)) {
+            let col = if matches!(
+                audit.status,
+                AuditStatus::MissingBios(_) | AuditStatus::MissingParent(_)
+            ) {
                 theme::WARN
             } else {
                 theme::muted()
             };
             (audit.summary, col)
-        } else if is_libretro {
+        } else if system.has_save_states() {
             let txt = if has_auto_state || has_srm {
                 "Progreso guardado  ·  F pantalla completa  ·  F5 guardar / F7 cargar"
             } else {
                 "Guardado automático activo  ·  F pantalla completa  ·  F5 guardar / F7 cargar"
             };
-            (txt.to_owned(), if has_auto_state || has_srm { theme::accent() } else { theme::muted() })
-        } else if has_auto_state {
-            ("Progreso guardado (Continuar disponible)  ·  F pantalla completa".to_owned(), theme::accent())
+            (
+                txt.to_owned(),
+                if has_auto_state || has_srm {
+                    theme::accent()
+                } else {
+                    theme::muted()
+                },
+            )
         } else {
-            ("Progreso automático y Memory Card activos  ·  F pantalla completa".to_owned(), theme::muted())
+            (
+                "El progreso se guarda desde el propio juego  ·  F pantalla completa".to_owned(),
+                theme::muted(),
+            )
         };
         let sub = theme::elide(&painter, &sub_text, &font(13.0), avail_info);
-        painter.text(Pos2::new(info_x, bar_y + 41.0), Align2::LEFT_CENTER, sub, font(13.0), sub_color);
+        painter.text(
+            Pos2::new(info_x, bar_y + 41.0),
+            Align2::LEFT_CENTER,
+            sub,
+            font(13.0),
+            sub_color,
+        );
 
         if to_delete {
             self.delete_game(&game);
@@ -813,17 +1188,32 @@ fn header_pill(
     id: egui::Id,
 ) -> bool {
     let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    painter.rect_filled(rect, 19, theme::lerp_color(theme::surface(), theme::surface_hi(), hover));
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    painter.rect_filled(
+        rect,
+        19,
+        theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
+    );
     let border = if focused {
         Stroke::new(2.0, theme::accent())
     } else if accent_border {
         Stroke::new(1.0, theme::accent().gamma_multiply(0.65))
     } else {
-        Stroke::new(1.0, theme::lerp_color(theme::line(), theme::accent(), 0.5 * hover))
+        Stroke::new(
+            1.0,
+            theme::lerp_color(theme::line(), theme::accent(), 0.5 * hover),
+        )
     };
     painter.rect_stroke(rect, 19, border, egui::StrokeKind::Inside);
-    painter.text(rect.center(), Align2::CENTER_CENTER, label, font(14.0), theme::text());
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font(14.0),
+        theme::text(),
+    );
     resp.clicked()
 }
 
@@ -837,25 +1227,47 @@ fn action_pill(
     id: egui::Id,
 ) -> bool {
     let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     if danger_solid {
         let fill = theme::lerp_color(theme::DANGER, Color32::WHITE, 0.12 * hover);
         painter.rect_filled(rect, 19, fill);
         if focused {
-            painter.rect_stroke(rect.expand(2.5), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+            painter.rect_stroke(
+                rect.expand(2.5),
+                21,
+                Stroke::new(2.0, theme::accent()),
+                egui::StrokeKind::Outside,
+            );
         }
-        painter.text(rect.center(), Align2::CENTER_CENTER, label, font(14.0), Color32::WHITE);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font(14.0),
+            Color32::WHITE,
+        );
     } else {
         let fill = theme::lerp_color(theme::surface(), theme::surface_hi(), hover);
         painter.rect_filled(rect, 19, fill);
         let stroke = if focused {
             Stroke::new(2.0, theme::accent())
         } else {
-            Stroke::new(1.0, theme::lerp_color(theme::line(), theme::DANGER, 0.55 * hover))
+            Stroke::new(
+                1.0,
+                theme::lerp_color(theme::line(), theme::DANGER, 0.55 * hover),
+            )
         };
         painter.rect_stroke(rect, 19, stroke, egui::StrokeKind::Inside);
         let text_col = theme::lerp_color(theme::muted(), theme::text(), hover);
-        painter.text(rect.center(), Align2::CENTER_CENTER, label, font(14.0), text_col);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font(14.0),
+            text_col,
+        );
     }
     resp.clicked()
 }
@@ -868,41 +1280,106 @@ fn vault_progress_card(
     time: f64,
 ) -> f32 {
     painter.rect_filled(rect, 18, theme::surface());
-    painter.rect_stroke(rect, 18, Stroke::new(1.0, theme::accent().gamma_multiply(0.45)), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        18,
+        Stroke::new(1.0, theme::accent().gamma_multiply(0.45)),
+        egui::StrokeKind::Inside,
+    );
     let left = rect.left() + 22.0;
     let label = theme::elide(painter, text, &font(15.0), rect.width() - 44.0);
-    painter.text(Pos2::new(left, rect.top() + 16.0), Align2::LEFT_TOP, label, font(15.0), theme::text());
-    let bar = Rect::from_min_size(Pos2::new(left, rect.bottom() - 20.0), Vec2::new(rect.width() - 44.0, 7.0));
+    painter.text(
+        Pos2::new(left, rect.top() + 16.0),
+        Align2::LEFT_TOP,
+        label,
+        font(15.0),
+        theme::text(),
+    );
+    let bar = Rect::from_min_size(
+        Pos2::new(left, rect.bottom() - 20.0),
+        Vec2::new(rect.width() - 44.0, 7.0),
+    );
     theme::progress_bar(painter, bar, fraction, time);
     rect.bottom()
 }
 
 fn paint_placeholder(painter: &egui::Painter, rect: Rect, title: &str, palette: theme::Palette) {
-    let hash = title.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    let hash = title.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
     let hue = egui::ecolor::Hsva::new((hash % 360) as f32 / 360.0, 0.55, 0.85, 1.0);
     let accent = Color32::from(hue);
-    let top = theme::lerp_color(theme::lerp_color(palette.top, accent, 0.35), Color32::BLACK, 0.2);
-    let bottom = theme::lerp_color(theme::lerp_color(palette.bottom, accent, 0.2), Color32::BLACK, 0.45);
+    let top = theme::lerp_color(
+        theme::lerp_color(palette.top, accent, 0.35),
+        Color32::BLACK,
+        0.2,
+    );
+    let bottom = theme::lerp_color(
+        theme::lerp_color(palette.bottom, accent, 0.2),
+        Color32::BLACK,
+        0.45,
+    );
     theme::gradient_rect(painter, rect, 18.0, top, bottom);
     let deco = painter.with_clip_rect(rect.shrink(1.0));
-    let initial: String = title.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
-    deco.text(rect.left_top() + Vec2::new(14.0, 2.0), Align2::LEFT_TOP, initial, display(rect.height() * 0.55), Color32::WHITE.gamma_multiply(0.10));
-    deco.circle_stroke(Pos2::new(rect.right() - 12.0, rect.top() + 16.0), rect.width() * 0.32, Stroke::new(12.0, Color32::WHITE.gamma_multiply(0.05)));
+    let initial: String = title
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default();
+    deco.text(
+        rect.left_top() + Vec2::new(14.0, 2.0),
+        Align2::LEFT_TOP,
+        initial,
+        display(rect.height() * 0.55),
+        Color32::WHITE.gamma_multiply(0.10),
+    );
+    deco.circle_stroke(
+        Pos2::new(rect.right() - 12.0, rect.top() + 16.0),
+        rect.width() * 0.32,
+        Stroke::new(12.0, Color32::WHITE.gamma_multiply(0.05)),
+    );
     let size = (rect.width() * 0.11).clamp(15.0, 26.0);
-    let galley = painter.layout(title.to_owned(), display(size), palette.ink, rect.width() - 36.0);
+    let galley = painter.layout(
+        title.to_owned(),
+        display(size),
+        palette.ink,
+        rect.width() - 36.0,
+    );
     let top = rect.bottom() - 20.0 - galley.size().y;
-    painter.galley(Pos2::new(rect.left() + 18.0, top.max(rect.top() + 18.0)), galley, palette.ink);
+    painter.galley(
+        Pos2::new(rect.left() + 18.0, top.max(rect.top() + 18.0)),
+        galley,
+        palette.ink,
+    );
 }
 
 fn note_card(painter: &egui::Painter, rect: Rect, text: &str) -> f32 {
-    let galley = painter.layout(text.to_owned(), font(14.0), theme::text(), rect.width() - 84.0);
+    let galley = painter.layout(
+        text.to_owned(),
+        font(14.0),
+        theme::text(),
+        rect.width() - 84.0,
+    );
     let height = galley.size().y + 32.0;
     let card = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
     painter.rect_filled(card, 16, theme::surface());
-    painter.rect_filled(Rect::from_min_size(card.min, Vec2::new(4.0, height)), egui::CornerRadius { nw: 16, sw: 16, ne: 0, se: 0 }, theme::WARN);
+    painter.rect_filled(
+        Rect::from_min_size(card.min, Vec2::new(4.0, height)),
+        egui::CornerRadius {
+            nw: 16,
+            sw: 16,
+            ne: 0,
+            se: 0,
+        },
+        theme::WARN,
+    );
     let icon = Pos2::new(card.left() + 32.0, card.top() + 26.0);
     painter.circle_stroke(icon, 10.0, Stroke::new(1.8, theme::WARN));
     painter.text(icon, Align2::CENTER_CENTER, "i", font(13.0), theme::WARN);
-    painter.galley(Pos2::new(card.left() + 58.0, card.top() + 16.0), galley, theme::text());
+    painter.galley(
+        Pos2::new(card.left() + 58.0, card.top() + 16.0),
+        galley,
+        theme::text(),
+    );
     card.bottom()
 }

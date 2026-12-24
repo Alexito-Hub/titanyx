@@ -14,7 +14,13 @@ use tracing_subscriber::{EnvFilter, fmt};
 
 /// Carpeta de registros (la misma raíz de datos que usa el launcher).
 pub fn logs_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("dev", "Auralix", "Titanyx").map(|dirs| dirs.data_dir().join("logs"))
+    let data = match std::env::var_os(titanyx_ipc::DATA_DIR_VAR) {
+        Some(dir) => PathBuf::from(dir),
+        None => directories::ProjectDirs::from("dev", "Auralix", "Titanyx")?
+            .data_dir()
+            .to_path_buf(),
+    };
+    Some(data.join("logs"))
 }
 
 /// Devuelve la ruta del fichero de registro si se pudo crear.
@@ -33,14 +39,23 @@ pub fn init() -> Option<PathBuf> {
     let file_layer = file.map(|file| fmt::layer().with_ansi(false).with_writer(Mutex::new(file)));
     // En depuración, además, a la consola.
     let console_layer = cfg!(debug_assertions).then(fmt::layer);
-    tracing_subscriber::registry().with(filter()).with(file_layer).with(console_layer).init();
+    tracing_subscriber::registry()
+        .with(filter())
+        .with(file_layer)
+        .with(console_layer)
+        .init();
 
     // Un pánico (en Rust o devuelto por el núcleo a través de un callback)
     // queda registrado junto con lo último que dijo el núcleo.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         tracing::error!("pánico: {info}");
-        for line in titanyx_libretro::recent_core_logs().iter().rev().take(10).rev() {
+        for line in titanyx_libretro::recent_core_logs()
+            .iter()
+            .rev()
+            .take(10)
+            .rev()
+        {
             tracing::error!(target: "nucleo", "{line}");
         }
         default_hook(info);

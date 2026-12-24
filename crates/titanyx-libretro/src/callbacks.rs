@@ -1,24 +1,42 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::ffi::{CStr, CString, c_char, c_uint, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::ffi;
 
+/// Estado de los mandos. Va aparte de [`Frontend`] porque algunos núcleos
+/// (Dolphin) lo consultan desde su propio hilo.
+pub trait InputSource: Send + Sync {
+    /// Respuesta a `retro_input_state`.
+    fn input_state(&self, port: u32, device: u32, index: u32, id: u32) -> i16;
+
+    /// El juego hace vibrar un mando. `strong` distingue el motor grande del
+    /// pequeño; `strength` va de 0 (parado) a 65535.
+    fn set_rumble(&self, _port: u32, _strong: bool, _strength: u16) {}
+}
+
 /// Lo que el proceso runner implementa para recibir vídeo/audio y dar input.
 pub trait Frontend {
+    fn input(&self) -> Arc<dyn InputSource>;
     fn video_frame(&mut self, frame: VideoFrame<'_>);
     /// Muestras estéreo intercaladas (L, R, L, R…) acumuladas durante un `retro_run`.
     fn audio_batch(&mut self, interleaved: &[i16]);
-    fn input_poll(&mut self);
-    fn input_state(&mut self, port: u32, device: u32, index: u32, id: u32) -> i16;
 
-    /// El núcleo pide un contexto GL/Vulkan (PS2, GameCube/Wii, N64 HLE…).
-    /// El frontend rellena `get_current_framebuffer` y `get_proc_address`.
+    /// El núcleo pide dibujar por GPU (PS2, GameCube, Wii…). Si se acepta, el
+    /// contexto debe quedar activo en este hilo y el frontend rellena
+    /// `get_current_framebuffer` y `get_proc_address`.
     fn hw_render(&mut self, _callback: &mut ffi::retro_hw_render_callback) -> bool {
         false
     }
+
+    /// Juego cargado: preparar un framebuffer de al menos el tamaño máximo.
+    /// Justo después se avisa al núcleo de que ya puede dibujar.
+    fn hw_prepare(&mut self, _geometry: &ffi::retro_game_geometry) {}
+
+    /// El núcleo quiere cerrar la partida (el juego apagó la consola).
+    fn shutdown(&mut self) {}
 
     fn av_info_changed(&mut self, _info: &ffi::retro_system_av_info) {}
     fn set_rotation(&mut self, _rotation: u32) {}
@@ -62,17 +80,34 @@ pub(crate) struct EnvState {
     /// mapa se redimensione, que es lo que exige GET_VARIABLE.
     pub variables: HashMap<CString, CString>,
     pub variables_dirty: bool,
+    /// Avisos de creación y destrucción del contexto GPU, si el núcleo lo usa.
+    pub hw: Option<HwContext>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HwContext {
+    pub reset: ffi::retro_hw_context_reset_t,
+    pub destroy: ffi::retro_hw_context_reset_t,
 }
 
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
 }
 
+/// Mandos del núcleo activo, legibles desde cualquier hilo.
+static INPUT: RwLock<Option<Arc<dyn InputSource>>> = RwLock::new(None);
+
 pub(crate) fn install(session: Session) {
+    *INPUT.write().unwrap_or_else(|e| e.into_inner()) = Some(session.frontend.input());
     SESSION.with(|cell| *cell.borrow_mut() = Some(session));
 }
 
+fn in_session_thread() -> bool {
+    SESSION.with(|cell| cell.try_borrow().map_or(true, |s| s.is_some()))
+}
+
 pub(crate) fn uninstall() {
+    INPUT.write().unwrap_or_else(|e| e.into_inner()).take();
     SESSION.with(|cell| cell.borrow_mut().take());
 }
 
@@ -91,7 +126,9 @@ pub(crate) fn with_session<R>(fallback: R, f: impl FnOnce(&mut Session) -> R) ->
                 // (audio, CD…). Aquí no hay sesión: se responde con el valor
                 // neutro y se deja constancia una vez.
                 if !WARNED_OTHER_THREAD.swap(true, Ordering::Relaxed) {
-                    tracing::warn!("el núcleo llamó a un callback desde otro hilo; se ignora esa llamada");
+                    tracing::warn!(
+                        "el núcleo llamó a un callback desde otro hilo; se ignora esa llamada"
+                    );
                 }
                 fallback
             }
@@ -115,6 +152,9 @@ pub(crate) fn flush_audio() {
 }
 
 pub(crate) unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
+    if !in_session_thread() {
+        tracing::debug!(cmd, "comando de entorno desde otro hilo");
+    }
     with_session(false, |s| {
         // SAFETY: cada rama interpreta `data` según el tipo que libretro.h
         // documenta para ese comando; el núcleo garantiza que es válido.
@@ -165,6 +205,8 @@ unsafe fn handle_environment(s: &mut Session, cmd: c_uint, data: *mut c_void) ->
                     let key = CStr::from_ptr((*cursor).key).to_owned();
                     // Formato: "Descripción; defecto|opción2|opción3"
                     let spec = CStr::from_ptr((*cursor).value).to_string_lossy();
+                    // `RUST_LOG=opciones=debug` lista lo que se puede ajustar.
+                    tracing::debug!(target: "opciones", "{} = {spec}", key.to_string_lossy());
                     let default = spec
                         .split_once(';')
                         .and_then(|(_, opts)| opts.trim().split('|').next())
@@ -193,7 +235,47 @@ unsafe fn handle_environment(s: &mut Session, cmd: c_uint, data: *mut c_void) ->
         }
         RETRO_ENVIRONMENT_SET_HW_RENDER => {
             let callback = unsafe { &mut *data.cast::<retro_hw_render_callback>() };
-            s.frontend.hw_render(callback)
+            if callback.context_type == RETRO_HW_CONTEXT_NONE {
+                s.env.hw = None;
+                return true;
+            }
+            let accepted = s.frontend.hw_render(callback);
+            if accepted {
+                s.env.hw = Some(HwContext {
+                    reset: callback.context_reset,
+                    destroy: callback.context_destroy,
+                });
+            }
+            accepted
+        }
+        RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER => {
+            if !data.is_null() {
+                // SAFETY: `data` apunta a `retro_hw_context_type`.
+                unsafe { *data.cast::<c_uint>() = RETRO_HW_CONTEXT_OPENGL_CORE };
+            }
+            true
+        }
+        // El frontend solo toca el contexto para leer la imagen y lo deja como
+        // estaba: equivale a que el núcleo tenga uno propio.
+        RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT => true,
+        RETRO_ENVIRONMENT_SHUTDOWN => {
+            s.frontend.shutdown();
+            true
+        }
+        RETRO_ENVIRONMENT_SET_MESSAGE => {
+            // SAFETY: `data` apunta a `retro_message` con una cadena válida.
+            let text = unsafe {
+                let message = data.cast::<retro_message>();
+                if message.is_null() || (*message).msg.is_null() {
+                    return true;
+                }
+                CStr::from_ptr((*message).msg)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            crate::log::remember(&text);
+            tracing::info!(target: "nucleo", "{text}");
+            true
         }
         RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO => {
             let info = unsafe { &*data.cast::<retro_system_av_info>() };
@@ -227,6 +309,11 @@ unsafe fn handle_environment(s: &mut Session, cmd: c_uint, data: *mut c_void) ->
             }
             true
         }
+        RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE => {
+            // SAFETY: el núcleo pasa un `retro_rumble_interface` escribible.
+            unsafe { (*data.cast::<retro_rumble_interface>()).set_rumble_state = set_rumble_state };
+            true
+        }
         RETRO_ENVIRONMENT_GET_LOG_INTERFACE => {
             // SAFETY: el núcleo pasa un `retro_log_callback` escribible.
             unsafe { (*data.cast::<retro_log_callback>()).log = crate::log::printf_for_core() };
@@ -238,7 +325,11 @@ unsafe fn handle_environment(s: &mut Session, cmd: c_uint, data: *mut c_void) ->
             let mut seen = UNSUPPORTED_SEEN.lock().unwrap_or_else(|e| e.into_inner());
             if !seen.contains(&cmd) {
                 seen.push(cmd);
-                tracing::info!(cmd = cmd & !RETRO_ENVIRONMENT_EXPERIMENTAL, experimental = cmd & RETRO_ENVIRONMENT_EXPERIMENTAL != 0, "comando de entorno no soportado");
+                tracing::info!(
+                    cmd = cmd & !RETRO_ENVIRONMENT_EXPERIMENTAL,
+                    experimental = cmd & RETRO_ENVIRONMENT_EXPERIMENTAL != 0,
+                    "comando de entorno no soportado"
+                );
             }
             false
         }
@@ -258,7 +349,8 @@ pub(crate) unsafe extern "C" fn video_refresh(
             VideoFrame::Hardware { width, height }
         } else {
             // SAFETY: libretro garantiza `pitch * height` bytes legibles durante la llamada.
-            let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), pitch * height as usize) };
+            let bytes =
+                unsafe { std::slice::from_raw_parts(data.cast::<u8>(), pitch * height as usize) };
             VideoFrame::Software {
                 data: bytes,
                 width,
@@ -286,10 +378,25 @@ pub(crate) unsafe extern "C" fn audio_sample_batch(data: *const i16, frames: usi
     })
 }
 
-pub(crate) unsafe extern "C" fn input_poll() {
-    with_session((), |s| s.frontend.input_poll());
+/// Nada que hacer: el runner lee los mandos antes de cada frame.
+pub(crate) unsafe extern "C" fn input_poll() {}
+
+pub(crate) unsafe extern "C" fn input_state(
+    port: c_uint,
+    device: c_uint,
+    index: c_uint,
+    id: c_uint,
+) -> i16 {
+    let input = INPUT.read().unwrap_or_else(|e| e.into_inner());
+    input
+        .as_ref()
+        .map_or(0, |i| i.input_state(port, device, index, id))
 }
 
-pub(crate) unsafe extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
-    with_session(0, |s| s.frontend.input_state(port, device, index, id))
+unsafe extern "C" fn set_rumble_state(port: c_uint, effect: c_uint, strength: u16) -> bool {
+    let input = INPUT.read().unwrap_or_else(|e| e.into_inner());
+    input.as_ref().is_some_and(|i| {
+        i.set_rumble(port, effect == ffi::RETRO_RUMBLE_STRONG, strength);
+        true
+    })
 }

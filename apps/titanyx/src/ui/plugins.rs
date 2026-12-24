@@ -1,9 +1,9 @@
 //! Pantallas «Plugins» (Explorar / Instalados) y «Catálogo homebrew».
 
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use titanyx_launcher::{System, detect::clean_display_title};
 use titanyx_plugins::registry::IndexEntry;
 use titanyx_plugins::{License, MetadataProvider, PluginKind};
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use super::home::system_title;
 use super::theme::{self, font};
@@ -103,21 +103,30 @@ impl App {
                 }
                 (PluginsFocus::Tabs(2), Nav::Confirm) => click_install_local = true,
                 (PluginsFocus::Tabs(i), Nav::Confirm) => {
-                    self.plugins_view.tab = if i == 0 { PluginsTab::Explore } else { PluginsTab::Installed };
+                    self.plugins_view.tab = if i == 0 {
+                        PluginsTab::Explore
+                    } else {
+                        PluginsTab::Installed
+                    };
                     if !rows.is_empty() {
                         self.plugins_view.focus = PluginsFocus::List;
                     }
                 }
                 (PluginsFocus::List, Nav::Up) => {
                     if self.plugins_view.selected == 0 {
-                        let tab_idx = if self.plugins_view.tab == PluginsTab::Explore { 0 } else { 1 };
+                        let tab_idx = if self.plugins_view.tab == PluginsTab::Explore {
+                            0
+                        } else {
+                            1
+                        };
                         self.plugins_view.focus = PluginsFocus::Tabs(tab_idx);
                     } else {
                         self.plugins_view.selected = self.plugins_view.selected.saturating_sub(1);
                     }
                 }
                 (PluginsFocus::List, Nav::Down) => {
-                    self.plugins_view.selected = (self.plugins_view.selected + 1).min(rows.len().saturating_sub(1));
+                    self.plugins_view.selected =
+                        (self.plugins_view.selected + 1).min(rows.len().saturating_sub(1));
                 }
                 (PluginsFocus::List, Nav::Left | Nav::Right) => {
                     self.plugins_view.tab = match self.plugins_view.tab {
@@ -131,7 +140,9 @@ impl App {
                     if rows.is_empty() && self.plugins_view.tab == PluginsTab::Installed {
                         click_install_local = true;
                     } else {
-                        action = rows.get(self.plugins_view.selected).map(|r| r.primary.2.clone());
+                        action = rows
+                            .get(self.plugins_view.selected)
+                            .map(|r| r.primary.2.clone());
                     }
                 }
                 (PluginsFocus::List, Nav::Secondary) => {
@@ -149,13 +160,21 @@ impl App {
         let area = ui.max_rect();
         let time = ui.input(|i| i.time);
         theme::aurora(ui.painter(), area, theme::accent(), time, 0.6);
-        if self.header(ui, area, "Plugins", "Temas, catálogos homebrew y fuentes de carátulas") {
+        if self.header(
+            ui,
+            area,
+            "Plugins",
+            "Temas, catálogos homebrew y fuentes de carátulas",
+        ) {
             return self.go_home();
         }
 
         // Pestañas.
         let installed = self.installed_plugins.len() + self.installed_local_plugins.len();
-        let tabs = [(PluginsTab::Explore, "Explorar".to_owned()), (PluginsTab::Installed, format!("Instalados ({installed})"))];
+        let tabs = [
+            (PluginsTab::Explore, "Explorar".to_owned()),
+            (PluginsTab::Installed, format!("Instalados ({installed})")),
+        ];
         let mut x = area.left() + 56.0;
         let tab_focus = match self.plugins_view.focus {
             PluginsFocus::Tabs(i) => Some(i),
@@ -163,16 +182,36 @@ impl App {
         };
         for (idx, (tab, label)) in tabs.into_iter().enumerate() {
             let width = 150.0;
-            let rect = Rect::from_min_size(Pos2::new(x, area.top() + 104.0), Vec2::new(width, 40.0));
-            let response = ui.interact(rect, egui::Id::unique(("plugins-tab", label.as_str())), Sense::click());
+            let rect =
+                Rect::from_min_size(Pos2::new(x, area.top() + 104.0), Vec2::new(width, 40.0));
+            let response = ui.interact(
+                rect,
+                egui::Id::unique(("plugins-tab", label.as_str())),
+                Sense::click(),
+            );
             let active = self.plugins_view.tab == tab;
             let t = ui.ctx().animate_bool_with_time(response.id, active, 0.15);
             let painter = ui.painter();
-            painter.rect_filled(rect, 20, theme::lerp_color(theme::surface(), theme::accent(), t * 0.9));
+            painter.rect_filled(
+                rect,
+                20,
+                theme::lerp_color(theme::surface(), theme::accent(), t * 0.9),
+            );
             if tab_focus == Some(idx) {
-                painter.rect_stroke(rect.expand(2.0), 22, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+                painter.rect_stroke(
+                    rect.expand(2.0),
+                    22,
+                    Stroke::new(2.0, theme::accent()),
+                    egui::StrokeKind::Outside,
+                );
             }
-            painter.text(rect.center(), Align2::CENTER_CENTER, label, font(15.0), theme::lerp_color(theme::text(), theme::bg(), t));
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(15.0),
+                theme::lerp_color(theme::text(), theme::bg(), t),
+            );
             if response.clicked() && !active {
                 self.plugins_view.tab = tab;
                 self.plugins_view.selected = 0;
@@ -181,16 +220,32 @@ impl App {
             x += width + 12.0;
         }
         // Botón para importar un paquete comprimido (.titanyx-plugin / .auralix-plugin / .zip) o local-plugin.toml.
-        let install_local_rect =
-            Rect::from_min_size(Pos2::new(area.right() - 56.0 - 186.0, area.top() + 104.0), Vec2::new(186.0, 40.0));
-        if pill_button(ui, install_local_rect, "Importar plugin…", ButtonStyle::Quiet, egui::Id::unique("install-local-plugin")) {
+        let install_local_rect = Rect::from_min_size(
+            Pos2::new(area.right() - 56.0 - 186.0, area.top() + 104.0),
+            Vec2::new(186.0, 40.0),
+        );
+        if pill_button(
+            ui,
+            install_local_rect,
+            "Importar plugin…",
+            ButtonStyle::Quiet,
+            egui::Id::unique("install-local-plugin"),
+        ) {
             self.install_local_plugin();
         }
         if tab_focus == Some(2) {
-            ui.painter().rect_stroke(install_local_rect.expand(2.0), 22, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(
+                install_local_rect.expand(2.0),
+                22,
+                Stroke::new(2.0, theme::accent()),
+                egui::StrokeKind::Outside,
+            );
         }
 
-        let list = Rect::from_min_max(Pos2::new(area.left() + 56.0, area.top() + 164.0), Pos2::new(area.right() - 56.0, area.bottom() - 12.0));
+        let list = Rect::from_min_max(
+            Pos2::new(area.left() + 56.0, area.top() + 164.0),
+            Pos2::new(area.right() - 56.0, area.bottom() - 12.0),
+        );
         if self.plugins_view.tab == PluginsTab::Explore {
             let index = self.plugins.index();
             let message = match &index {
@@ -205,7 +260,9 @@ impl App {
                 IndexState::Ready(_) => None,
             };
             if let Some((title, body, retry)) = message {
-                if self.message_card(ui, list, title, &body, retry.then_some("Reintentar")) || (retry && action.is_some()) {
+                if self.message_card(ui, list, title, &body, retry.then_some("Reintentar"))
+                    || (retry && action.is_some())
+                {
                     self.plugins.refresh();
                 }
                 return;
@@ -224,18 +281,32 @@ impl App {
         }
 
         let list_focused = matches!(self.plugins_view.focus, PluginsFocus::List);
-        let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::Plugins, list_focused, time);
+        let clicked = self.draw_rows(
+            ui,
+            list,
+            &rows,
+            PluginsListKind::Plugins,
+            list_focused,
+            time,
+        );
         if let Some(clicked) = clicked.or(action) {
             self.run_row_action(clicked);
         }
     }
 
     pub fn catalog_screen(&mut self, ui: &mut egui::Ui, plugin_id: &str, navs: &[Nav]) {
-        let Some(plugin) = self.installed_plugins.iter().find(|p| p.manifest.id == plugin_id).cloned() else {
+        let Some(plugin) = self
+            .installed_plugins
+            .iter()
+            .find(|p| p.manifest.id == plugin_id)
+            .cloned()
+        else {
             self.screen = Screen::Plugins;
             return;
         };
-        let Some(PluginKind::HomebrewCatalog(catalog)) = plugin.manifest.kind() else { return };
+        let Some(PluginKind::HomebrewCatalog(catalog)) = plugin.manifest.kind() else {
+            return;
+        };
         let rows: Vec<Row> = catalog
             .games
             .iter()
@@ -248,34 +319,57 @@ impl App {
                     License::Spdx(id) => id.clone(),
                     License::AuthorPermission(_) => "permiso del autor".into(),
                 };
-                let system = System::from_id(&game.system).map_or_else(|| game.system.clone(), |s| system_title(s).to_owned());
+                let system = System::from_id(&game.system)
+                    .map_or_else(|| game.system.clone(), |s| system_title(s).to_owned());
                 let (label, style, action, progress, detail_color, detail) = match job {
-                    Some(JobState::Running(fraction)) => {
-                        ("Descargando…".to_owned(), ButtonStyle::Disabled, RowAction::None, Some(fraction), theme::muted(), None)
-                    }
+                    Some(JobState::Running(fraction)) => (
+                        "Descargando…".to_owned(),
+                        ButtonStyle::Disabled,
+                        RowAction::None,
+                        Some(fraction),
+                        theme::muted(),
+                        None,
+                    ),
                     Some(JobState::Failed(error)) => (
                         "Reintentar".to_owned(),
                         ButtonStyle::Primary,
-                        RowAction::Download { plugin: plugin_id.to_owned(), game: index },
+                        RowAction::Download {
+                            plugin: plugin_id.to_owned(),
+                            game: index,
+                        },
                         None,
                         theme::DANGER,
                         Some(error),
                     ),
-                    _ if exists => ("En tu biblioteca".to_owned(), ButtonStyle::Disabled, RowAction::None, None, theme::muted(), None),
+                    _ if exists => (
+                        "En tu biblioteca".to_owned(),
+                        ButtonStyle::Disabled,
+                        RowAction::None,
+                        None,
+                        theme::muted(),
+                        None,
+                    ),
                     _ => (
                         "Descargar".to_owned(),
                         ButtonStyle::Primary,
-                        RowAction::Download { plugin: plugin_id.to_owned(), game: index },
+                        RowAction::Download {
+                            plugin: plugin_id.to_owned(),
+                            game: index,
+                        },
                         None,
                         theme::muted(),
                         None,
                     ),
                 };
                 Row {
-                    badge: ("J", theme::palette(System::from_id(&game.system).unwrap_or(System::Nes)).top),
+                    badge: (
+                        "J",
+                        theme::palette(System::from_id(&game.system).unwrap_or(System::Nes)).top,
+                    ),
                     image_url: None,
                     title: clean_display_title(&game.title, &game.system),
-                    detail: detail.unwrap_or_else(|| format!("{system} · {} · {license}", game.author)),
+                    detail: detail
+                        .unwrap_or_else(|| format!("{system} · {} · {license}", game.author)),
                     detail_color,
                     meta: format_size(game.download.size),
                     primary: (label, style, action),
@@ -305,12 +399,18 @@ impl App {
         let area = ui.max_rect();
         let time = ui.input(|i| i.time);
         theme::aurora(ui.painter(), area, theme::accent(), time, 0.6);
-        let subtitle = format!("{} juegos con licencia que permite descargarlos · se añaden solos a tu biblioteca", catalog.games.len());
+        let subtitle = format!(
+            "{} juegos con licencia que permite descargarlos · se añaden solos a tu biblioteca",
+            catalog.games.len()
+        );
         if self.header(ui, area, &plugin.manifest.name, &subtitle) {
             self.screen = Screen::Plugins;
             return;
         }
-        let list = Rect::from_min_max(Pos2::new(area.left() + 56.0, area.top() + 112.0), Pos2::new(area.right() - 56.0, area.bottom() - 12.0));
+        let list = Rect::from_min_max(
+            Pos2::new(area.left() + 56.0, area.top() + 112.0),
+            Pos2::new(area.right() - 56.0, area.bottom() - 12.0),
+        );
         let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::Catalog, true, time);
         if let Some(RowAction::Download { plugin, game }) = clicked.or(action)
             && let Some(game) = catalog.games.get(game).cloned()
@@ -320,7 +420,12 @@ impl App {
     }
 
     pub fn local_plugin_screen(&mut self, ui: &mut egui::Ui, plugin_id: &str, navs: &[Nav]) {
-        let Some(plugin) = self.installed_local_plugins.iter().find(|p| p.manifest.id == plugin_id).cloned() else {
+        let Some(plugin) = self
+            .installed_local_plugins
+            .iter()
+            .find(|p| p.manifest.id == plugin_id)
+            .cloned()
+        else {
             self.screen = Screen::Plugins;
             return;
         };
@@ -336,14 +441,17 @@ impl App {
             .map(|(index, item)| {
                 let job = self.plugins.job(&local_item_key(plugin_id, item));
                 let sys = item.system.as_deref().and_then(System::from_id);
-                let sys_label = sys.map(|s| system_title(s).to_owned()).or_else(|| item.system.clone());
+                let sys_label = sys
+                    .map(|s| system_title(s).to_owned())
+                    .or_else(|| item.system.clone());
                 let lang_tag = match (&item.language, &item.region) {
                     (Some(l), Some(r)) => Some(format!("{l} ({r})")),
                     (Some(l), None) => Some(l.clone()),
                     (None, Some(r)) => Some(r.clone()),
                     (None, None) => None,
                 };
-                let display_title = clean_display_title(&item.title, item.system.as_deref().unwrap_or(""));
+                let display_title =
+                    clean_display_title(&item.title, item.system.as_deref().unwrap_or(""));
                 let variant_tags = extract_variant_tags(
                     &item.title,
                     item.system.as_deref(),
@@ -361,13 +469,22 @@ impl App {
                 for tag in variant_tags {
                     parts.push(tag);
                 }
-                parts.push(item.detail.clone().unwrap_or_else(|| item.source_id.clone()));
+                parts.push(
+                    item.detail
+                        .clone()
+                        .unwrap_or_else(|| item.source_id.clone()),
+                );
                 let default_detail = parts.join(" · ");
 
                 let (label, style, action, progress, detail_color, detail) = match job {
-                    Some(JobState::Running(fraction)) => {
-                        ("Descargando…".to_owned(), ButtonStyle::Disabled, RowAction::None, Some(fraction), theme::muted(), None)
-                    }
+                    Some(JobState::Running(fraction)) => (
+                        "Descargando…".to_owned(),
+                        ButtonStyle::Disabled,
+                        RowAction::None,
+                        Some(fraction),
+                        theme::muted(),
+                        None,
+                    ),
                     Some(JobState::Failed(error)) => (
                         "Reintentar".to_owned(),
                         ButtonStyle::Primary,
@@ -376,9 +493,14 @@ impl App {
                         theme::DANGER,
                         Some(error),
                     ),
-                    Some(JobState::Done) => {
-                        ("En tu biblioteca".to_owned(), ButtonStyle::Disabled, RowAction::None, None, theme::muted(), None)
-                    }
+                    Some(JobState::Done) => (
+                        "En tu biblioteca".to_owned(),
+                        ButtonStyle::Disabled,
+                        RowAction::None,
+                        None,
+                        theme::muted(),
+                        None,
+                    ),
                     None => (
                         "Descargar".to_owned(),
                         ButtonStyle::Primary,
@@ -388,14 +510,20 @@ impl App {
                         None,
                     ),
                 };
-                let badge_color = sys.map_or_else(|| Color32::from_rgb(0xE8, 0x9B, 0x3C), |s| theme::palette(s).top);
+                let badge_color = sys.map_or_else(
+                    || Color32::from_rgb(0xE8, 0x9B, 0x3C),
+                    |s| theme::palette(s).top,
+                );
                 Row {
                     badge: ("R", badge_color),
                     image_url: item.image.clone(),
                     title: display_title,
                     detail: detail.unwrap_or(default_detail),
                     detail_color,
-                    meta: item.size.map(format_size).unwrap_or_else(|| item.source_id.clone()),
+                    meta: item
+                        .size
+                        .map(format_size)
+                        .unwrap_or_else(|| item.source_id.clone()),
                     primary: (label, style, action),
                     secondary: None,
                     progress,
@@ -444,7 +572,11 @@ impl App {
                             .iter()
                             .position(|(o, _)| *o == self.local_plugin_view.system.as_deref())
                             .unwrap_or(0);
-                        let next = if cur == 0 { sys_options.len() - 1 } else { cur - 1 };
+                        let next = if cur == 0 {
+                            sys_options.len() - 1
+                        } else {
+                            cur - 1
+                        };
                         self.local_plugin_view.system = sys_options[next].0.map(str::to_owned);
                         self.local_plugin_view.selected = 0;
                         nav_trigger_discover = true;
@@ -460,7 +592,8 @@ impl App {
                         nav_trigger_discover = true;
                     }
                     (LocalPluginFocus::Toolbar(i), Nav::Left) => {
-                        self.local_plugin_view.focus = LocalPluginFocus::Toolbar(i.saturating_sub(1));
+                        self.local_plugin_view.focus =
+                            LocalPluginFocus::Toolbar(i.saturating_sub(1));
                     }
                     (LocalPluginFocus::Toolbar(i), Nav::Right) => {
                         self.local_plugin_view.focus = LocalPluginFocus::Toolbar((i + 1).min(3));
@@ -475,10 +608,12 @@ impl App {
                     (LocalPluginFocus::Toolbar(i), Nav::Confirm) => nav_toolbar_action = Some(i),
 
                     (LocalPluginFocus::Systems(i), Nav::Left) => {
-                        self.local_plugin_view.focus = LocalPluginFocus::Systems(i.saturating_sub(1));
+                        self.local_plugin_view.focus =
+                            LocalPluginFocus::Systems(i.saturating_sub(1));
                     }
                     (LocalPluginFocus::Systems(i), Nav::Right) => {
-                        self.local_plugin_view.focus = LocalPluginFocus::Systems((i + 1).min(sys_options.len() - 1));
+                        self.local_plugin_view.focus =
+                            LocalPluginFocus::Systems((i + 1).min(sys_options.len() - 1));
                     }
                     (LocalPluginFocus::Systems(_), Nav::Up) => {
                         self.local_plugin_view.focus = LocalPluginFocus::Toolbar(0);
@@ -499,10 +634,12 @@ impl App {
                     }
 
                     (LocalPluginFocus::Languages(i), Nav::Left) => {
-                        self.local_plugin_view.focus = LocalPluginFocus::Languages(i.saturating_sub(1));
+                        self.local_plugin_view.focus =
+                            LocalPluginFocus::Languages(i.saturating_sub(1));
                     }
                     (LocalPluginFocus::Languages(i), Nav::Right) => {
-                        self.local_plugin_view.focus = LocalPluginFocus::Languages((i + 1).min(lang_options.len() - 1));
+                        self.local_plugin_view.focus =
+                            LocalPluginFocus::Languages((i + 1).min(lang_options.len() - 1));
                     }
                     (LocalPluginFocus::Languages(_), Nav::Up) => {
                         let cur = sys_options
@@ -532,14 +669,18 @@ impl App {
                                 .unwrap_or(0);
                             self.local_plugin_view.focus = LocalPluginFocus::Languages(cur);
                         } else {
-                            self.local_plugin_view.selected = self.local_plugin_view.selected.saturating_sub(1);
+                            self.local_plugin_view.selected =
+                                self.local_plugin_view.selected.saturating_sub(1);
                         }
                     }
                     (LocalPluginFocus::Results, Nav::Down) => {
-                        self.local_plugin_view.selected = (self.local_plugin_view.selected + 1).min(rows.len().saturating_sub(1));
+                        self.local_plugin_view.selected =
+                            (self.local_plugin_view.selected + 1).min(rows.len().saturating_sub(1));
                     }
                     (LocalPluginFocus::Results, Nav::Confirm) => {
-                        action = rows.get(self.local_plugin_view.selected).map(|r| r.primary.2.clone());
+                        action = rows
+                            .get(self.local_plugin_view.selected)
+                            .map(|r| r.primary.2.clone());
                     }
                     _ => {}
                 }
@@ -558,7 +699,8 @@ impl App {
                 resp.items.len(),
                 resp.sources.len(),
             ),
-            _ => "Búsqueda por consola e idioma · Se guardan automáticamente en tu biblioteca".to_owned(),
+            _ => "Búsqueda por consola e idioma · Se guardan automáticamente en tu biblioteca"
+                .to_owned(),
         };
         if self.header(ui, area, &plugin.manifest.name, &subtitle) {
             return go_back(self);
@@ -568,25 +710,46 @@ impl App {
         let bar_top = area.top() + 98.0;
         let left = area.left() + 56.0;
         let right = area.right() - 56.0;
-        let folder_rect = Rect::from_min_size(Pos2::new(right - 132.0, bar_top), Vec2::new(132.0, 38.0));
-        let refresh_rect = Rect::from_min_size(Pos2::new(folder_rect.left() - 118.0, bar_top), Vec2::new(108.0, 38.0));
-        let add_src_rect = Rect::from_min_size(Pos2::new(refresh_rect.left() - 120.0, bar_top), Vec2::new(110.0, 38.0));
-        let search_btn_rect = Rect::from_min_size(Pos2::new(add_src_rect.left() - 108.0, bar_top), Vec2::new(98.0, 38.0));
-        let input_rect = Rect::from_min_max(Pos2::new(left, bar_top), Pos2::new(search_btn_rect.left() - 10.0, bar_top + 38.0));
+        let folder_rect =
+            Rect::from_min_size(Pos2::new(right - 132.0, bar_top), Vec2::new(132.0, 38.0));
+        let refresh_rect = Rect::from_min_size(
+            Pos2::new(folder_rect.left() - 118.0, bar_top),
+            Vec2::new(108.0, 38.0),
+        );
+        let add_src_rect = Rect::from_min_size(
+            Pos2::new(refresh_rect.left() - 120.0, bar_top),
+            Vec2::new(110.0, 38.0),
+        );
+        let search_btn_rect = Rect::from_min_size(
+            Pos2::new(add_src_rect.left() - 108.0, bar_top),
+            Vec2::new(98.0, 38.0),
+        );
+        let input_rect = Rect::from_min_max(
+            Pos2::new(left, bar_top),
+            Pos2::new(search_btn_rect.left() - 10.0, bar_top + 38.0),
+        );
 
         ui.painter().rect_filled(input_rect, 19, theme::surface());
-        ui.painter().rect_stroke(input_rect, 19, Stroke::new(1.0, theme::line()), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            input_rect,
+            19,
+            Stroke::new(1.0, theme::line()),
+            egui::StrokeKind::Inside,
+        );
         let text_response = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(input_rect.shrink2(Vec2::new(16.0, 7.0))), |ui| {
-                ui.add_sized(
-                    ui.available_size(),
-                    egui::TextEdit::singleline(&mut self.local_plugin_view.query)
-                        .frame(egui::Frame::NONE)
-                        .font(font(15.0))
-                        .text_color(theme::text())
-                        .hint_text("Buscar juego por título…"),
-                )
-            })
+            .scope_builder(
+                egui::UiBuilder::new().max_rect(input_rect.shrink2(Vec2::new(16.0, 7.0))),
+                |ui| {
+                    ui.add_sized(
+                        ui.available_size(),
+                        egui::TextEdit::singleline(&mut self.local_plugin_view.query)
+                            .frame(egui::Frame::NONE)
+                            .font(font(15.0))
+                            .text_color(theme::text())
+                            .hint_text("Buscar juego por título…"),
+                    )
+                },
+            )
             .inner;
 
         let toolbar_focus = match self.local_plugin_view.focus {
@@ -595,34 +758,82 @@ impl App {
         };
         let mut trigger_discover = nav_trigger_discover
             || (text_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            || pill_button(ui, search_btn_rect, "Buscar", ButtonStyle::Primary, egui::Id::unique("local-search-btn"))
-            || pill_button(ui, refresh_rect, "Refrescar", ButtonStyle::Quiet, egui::Id::unique("local-refresh-btn"))
+            || pill_button(
+                ui,
+                search_btn_rect,
+                "Buscar",
+                ButtonStyle::Primary,
+                egui::Id::unique("local-search-btn"),
+            )
+            || pill_button(
+                ui,
+                refresh_rect,
+                "Refrescar",
+                ButtonStyle::Quiet,
+                egui::Id::unique("local-refresh-btn"),
+            )
             || matches!(nav_toolbar_action, Some(0) | Some(2));
         if toolbar_focus == Some(0) {
-            ui.painter().rect_stroke(search_btn_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(
+                search_btn_rect.expand(2.0),
+                21,
+                Stroke::new(2.0, theme::accent()),
+                egui::StrokeKind::Outside,
+            );
         } else if toolbar_focus == Some(2) {
-            ui.painter().rect_stroke(refresh_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(
+                refresh_rect.expand(2.0),
+                21,
+                Stroke::new(2.0, theme::accent()),
+                egui::StrokeKind::Outside,
+            );
         }
 
-        let add_label = if self.local_plugin_view.show_add_source { "Cerrar" } else { "+ Fuente" };
-        if pill_button(ui, add_src_rect, add_label, ButtonStyle::Quiet, egui::Id::unique("local-add-source-btn"))
-            || nav_toolbar_action == Some(1)
+        let add_label = if self.local_plugin_view.show_add_source {
+            "Cerrar"
+        } else {
+            "+ Fuente"
+        };
+        if pill_button(
+            ui,
+            add_src_rect,
+            add_label,
+            ButtonStyle::Quiet,
+            egui::Id::unique("local-add-source-btn"),
+        ) || nav_toolbar_action == Some(1)
         {
             self.local_plugin_view.show_add_source = !self.local_plugin_view.show_add_source;
-            if self.local_plugin_view.show_add_source && self.local_plugin_view.source_form.system.is_none() {
+            if self.local_plugin_view.show_add_source
+                && self.local_plugin_view.source_form.system.is_none()
+            {
                 self.local_plugin_view.source_form.system = self.local_plugin_view.system.clone();
             }
         }
         if toolbar_focus == Some(1) {
-            ui.painter().rect_stroke(add_src_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(
+                add_src_rect.expand(2.0),
+                21,
+                Stroke::new(2.0, theme::accent()),
+                egui::StrokeKind::Outside,
+            );
         }
-        if pill_button(ui, folder_rect, "Mis juegos", ButtonStyle::Quiet, egui::Id::unique("local-folder-btn"))
-            || nav_toolbar_action == Some(3)
+        if pill_button(
+            ui,
+            folder_rect,
+            "Mis juegos",
+            ButtonStyle::Quiet,
+            egui::Id::unique("local-folder-btn"),
+        ) || nav_toolbar_action == Some(3)
         {
             self.open_library();
         }
         if toolbar_focus == Some(3) {
-            ui.painter().rect_stroke(folder_rect.expand(2.0), 21, Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(
+                folder_rect.expand(2.0),
+                21,
+                Stroke::new(2.0, theme::accent()),
+                egui::StrokeKind::Outside,
+            );
         }
 
         // Fila 2: chips de Consola / Arquitectura.
@@ -631,13 +842,26 @@ impl App {
             LocalPluginFocus::Systems(i) => Some(i),
             _ => None,
         };
-        ui.painter().text(Pos2::new(left, sys_top + 15.0), Align2::LEFT_CENTER, "Consola:", font(13.0), theme::muted());
+        ui.painter().text(
+            Pos2::new(left, sys_top + 15.0),
+            Align2::LEFT_CENTER,
+            "Consola:",
+            font(13.0),
+            theme::muted(),
+        );
         let mut cx = left + 68.0;
         for (idx, (opt, label)) in sys_options.iter().enumerate() {
             let active = self.local_plugin_view.system.as_deref() == *opt;
             let w = (label.len() as f32 * 8.5 + 24.0).max(56.0);
             let rect = Rect::from_min_size(Pos2::new(cx, sys_top), Vec2::new(w, 30.0));
-            if filter_chip(ui, rect, label, active, sys_focus == Some(idx), egui::Id::unique(("sys-chip", *label))) {
+            if filter_chip(
+                ui,
+                rect,
+                label,
+                active,
+                sys_focus == Some(idx),
+                egui::Id::unique(("sys-chip", *label)),
+            ) {
                 self.local_plugin_view.system = opt.map(str::to_owned);
                 self.local_plugin_view.selected = 0;
                 self.local_plugin_view.focus = LocalPluginFocus::Systems(idx);
@@ -652,13 +876,26 @@ impl App {
             LocalPluginFocus::Languages(i) => Some(i),
             _ => None,
         };
-        ui.painter().text(Pos2::new(left, lang_top + 15.0), Align2::LEFT_CENTER, "Idioma:", font(13.0), theme::muted());
+        ui.painter().text(
+            Pos2::new(left, lang_top + 15.0),
+            Align2::LEFT_CENTER,
+            "Idioma:",
+            font(13.0),
+            theme::muted(),
+        );
         let mut lx = left + 68.0;
         for (idx, (opt, label)) in lang_options.iter().enumerate() {
             let active = self.local_plugin_view.language.as_deref() == *opt;
             let w = (label.len() as f32 * 8.5 + 26.0).max(64.0);
             let rect = Rect::from_min_size(Pos2::new(lx, lang_top), Vec2::new(w, 30.0));
-            if filter_chip(ui, rect, label, active, lang_focus == Some(idx), egui::Id::unique(("lang-chip", *label))) {
+            if filter_chip(
+                ui,
+                rect,
+                label,
+                active,
+                lang_focus == Some(idx),
+                egui::Id::unique(("lang-chip", *label)),
+            ) {
                 self.local_plugin_view.language = opt.map(str::to_owned);
                 self.local_plugin_view.selected = 0;
                 self.local_plugin_view.focus = LocalPluginFocus::Languages(idx);
@@ -677,7 +914,10 @@ impl App {
             );
         }
 
-        let list = Rect::from_min_max(Pos2::new(left, lang_top + 42.0), Pos2::new(right, area.bottom() - 12.0));
+        let list = Rect::from_min_max(
+            Pos2::new(left, lang_top + 42.0),
+            Pos2::new(right, area.bottom() - 12.0),
+        );
 
         if self.local_plugin_view.show_add_source {
             self.draw_add_source_card(ui, list, &plugin);
@@ -686,11 +926,23 @@ impl App {
 
         match &state {
             LocalCatalogState::Idle | LocalCatalogState::Loading => {
-                self.message_card(ui, list, "Consultando fuentes del plugin…", "Ejecutando adaptadores locales con los filtros seleccionados.", None);
+                self.message_card(
+                    ui,
+                    list,
+                    "Consultando fuentes del plugin…",
+                    "Ejecutando adaptadores locales con los filtros seleccionados.",
+                    None,
+                );
                 return;
             }
             LocalCatalogState::Failed(error) => {
-                if self.message_card(ui, list, "No se pudo consultar el plugin", error, Some("Reintentar")) {
+                if self.message_card(
+                    ui,
+                    list,
+                    "No se pudo consultar el plugin",
+                    error,
+                    Some("Reintentar"),
+                ) {
                     let q = self.local_plugin_view.query.trim().to_owned();
                     self.plugins.discover_local(
                         plugin,
@@ -703,9 +955,16 @@ impl App {
             }
             LocalCatalogState::Ready(resp) if resp.sources.is_empty() => {
                 let body = "Todavía no has configurado ninguna fuente web externa. Pulsa «Añadir fuente» para registrar una URL y selectores CSS aquí mismo, o edita config.toml / custom_sources/ con «Abrir carpeta».";
-                if self.message_card(ui, list, "Sin fuentes configuradas", body, Some("Añadir fuente")) {
+                if self.message_card(
+                    ui,
+                    list,
+                    "Sin fuentes configuradas",
+                    body,
+                    Some("Añadir fuente"),
+                ) {
                     self.local_plugin_view.show_add_source = true;
-                    self.local_plugin_view.source_form.system = self.local_plugin_view.system.clone();
+                    self.local_plugin_view.source_form.system =
+                        self.local_plugin_view.system.clone();
                 }
                 return;
             }
@@ -730,7 +989,14 @@ impl App {
         }
 
         let results_focused = matches!(self.local_plugin_view.focus, LocalPluginFocus::Results);
-        let clicked = self.draw_rows(ui, list, &rows, PluginsListKind::LocalCatalog, results_focused, time);
+        let clicked = self.draw_rows(
+            ui,
+            list,
+            &rows,
+            PluginsListKind::LocalCatalog,
+            results_focused,
+            time,
+        );
         if let Some(RowAction::DownloadLocal(item)) = clicked.or(action)
             && let Some(resource) = ready_items.get(item).cloned()
         {
@@ -751,7 +1017,12 @@ impl App {
             Vec2::new(card_w, card_h),
         );
         ui.painter().rect_filled(card, 22, theme::surface());
-        ui.painter().rect_stroke(card, 22, Stroke::new(1.0, theme::line()), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            card,
+            22,
+            Stroke::new(1.0, theme::line()),
+            egui::StrokeKind::Inside,
+        );
 
         let inner = card.shrink2(Vec2::new(28.0, 22.0));
         let mut submit = false;
@@ -813,29 +1084,64 @@ impl App {
     }
 
     fn explore_rows(&self) -> Vec<Row> {
-        let IndexState::Ready(index) = self.plugins.index() else { return Vec::new() };
+        let IndexState::Ready(index) = self.plugins.index() else {
+            return Vec::new();
+        };
         index
             .available()
             .into_iter()
             .map(|entry| {
-                let installed = self.installed_plugins.iter().find(|p| p.manifest.id == entry.id);
+                let installed = self
+                    .installed_plugins
+                    .iter()
+                    .find(|p| p.manifest.id == entry.id);
                 let job = self.plugins.job(&install_key(&entry.id));
                 let (label, style, action, progress, detail) = match (&job, installed) {
-                    (Some(JobState::Running(_)), _) => ("Instalando…".to_owned(), ButtonStyle::Disabled, RowAction::None, Some(None), None),
-                    (Some(JobState::Failed(error)), _) => {
-                        ("Reintentar".to_owned(), ButtonStyle::Primary, RowAction::Install(entry.clone()), None, Some(error.clone()))
-                    }
-                    (_, Some(p)) if p.manifest.version >= entry.version => {
-                        ("Instalado".to_owned(), ButtonStyle::Disabled, RowAction::None, None, None)
-                    }
-                    (_, Some(_)) => ("Actualizar".to_owned(), ButtonStyle::Primary, RowAction::Install(entry.clone()), None, None),
-                    (_, None) => ("Instalar".to_owned(), ButtonStyle::Primary, RowAction::Install(entry.clone()), None, None),
+                    (Some(JobState::Running(_)), _) => (
+                        "Instalando…".to_owned(),
+                        ButtonStyle::Disabled,
+                        RowAction::None,
+                        Some(None),
+                        None,
+                    ),
+                    (Some(JobState::Failed(error)), _) => (
+                        "Reintentar".to_owned(),
+                        ButtonStyle::Primary,
+                        RowAction::Install(entry.clone()),
+                        None,
+                        Some(error.clone()),
+                    ),
+                    (_, Some(p)) if p.manifest.version >= entry.version => (
+                        "Instalado".to_owned(),
+                        ButtonStyle::Disabled,
+                        RowAction::None,
+                        None,
+                        None,
+                    ),
+                    (_, Some(_)) => (
+                        "Actualizar".to_owned(),
+                        ButtonStyle::Primary,
+                        RowAction::Install(entry.clone()),
+                        None,
+                        None,
+                    ),
+                    (_, None) => (
+                        "Instalar".to_owned(),
+                        ButtonStyle::Primary,
+                        RowAction::Install(entry.clone()),
+                        None,
+                        None,
+                    ),
                 };
                 Row {
                     badge: kind_badge(&entry.kind),
                     image_url: None,
                     title: entry.name.clone(),
-                    detail_color: if detail.is_some() { theme::DANGER } else { theme::muted() },
+                    detail_color: if detail.is_some() {
+                        theme::DANGER
+                    } else {
+                        theme::muted()
+                    },
                     detail: detail.unwrap_or_else(|| entry.description.clone()),
                     meta: format!("v{}", entry.version),
                     primary: (label, style, action),
@@ -853,21 +1159,55 @@ impl App {
             .map(|plugin| {
                 let id = plugin.manifest.id.clone();
                 let (kind, label, style, action, note) = match plugin.manifest.kind() {
-                    Some(PluginKind::Theme(_)) if self.settings.active_theme.as_deref() == Some(id.as_str()) => {
-                        ("theme", "En uso".to_owned(), ButtonStyle::Quiet, RowAction::StopTheme, Some("Pulsa para volver al tema de serie"))
+                    Some(PluginKind::Theme(_))
+                        if self.settings.active_theme.as_deref() == Some(id.as_str()) =>
+                    {
+                        (
+                            "theme",
+                            "En uso".to_owned(),
+                            ButtonStyle::Quiet,
+                            RowAction::StopTheme,
+                            Some("Pulsa para volver al tema de serie"),
+                        )
                     }
-                    Some(PluginKind::Theme(_)) => ("theme", "Usar".to_owned(), ButtonStyle::Primary, RowAction::UseTheme(id.clone()), None),
-                    Some(PluginKind::HomebrewCatalog(_)) => {
-                        ("homebrew-catalog", "Abrir".to_owned(), ButtonStyle::Primary, RowAction::OpenCatalog(id.clone()), None)
-                    }
+                    Some(PluginKind::Theme(_)) => (
+                        "theme",
+                        "Usar".to_owned(),
+                        ButtonStyle::Primary,
+                        RowAction::UseTheme(id.clone()),
+                        None,
+                    ),
+                    Some(PluginKind::HomebrewCatalog(_)) => (
+                        "homebrew-catalog",
+                        "Abrir".to_owned(),
+                        ButtonStyle::Primary,
+                        RowAction::OpenCatalog(id.clone()),
+                        None,
+                    ),
                     Some(PluginKind::MetadataSource(source)) => {
                         let note = match source.provider {
-                            MetadataProvider::LibretroThumbnails => "Ya integrado: las carátulas se descargan solas",
-                            MetadataProvider::Screenscraper | MetadataProvider::Igdb => "Este proveedor llegará en una próxima versión",
+                            MetadataProvider::LibretroThumbnails => {
+                                "Ya integrado: las carátulas se descargan solas"
+                            }
+                            MetadataProvider::Screenscraper | MetadataProvider::Igdb => {
+                                "Este proveedor llegará en una próxima versión"
+                            }
                         };
-                        ("metadata-source", "Activo".to_owned(), ButtonStyle::Disabled, RowAction::None, Some(note))
+                        (
+                            "metadata-source",
+                            "Activo".to_owned(),
+                            ButtonStyle::Disabled,
+                            RowAction::None,
+                            Some(note),
+                        )
                     }
-                    None => ("", "—".to_owned(), ButtonStyle::Disabled, RowAction::None, None),
+                    None => (
+                        "",
+                        "—".to_owned(),
+                        ButtonStyle::Disabled,
+                        RowAction::None,
+                        None,
+                    ),
                 };
                 Row {
                     badge: kind_badge(kind),
@@ -897,7 +1237,11 @@ impl App {
                 detail: desc,
                 detail_color: theme::muted(),
                 meta: format!("v{}", local.manifest.version),
-                primary: ("Abrir".to_owned(), ButtonStyle::Primary, RowAction::OpenLocalPlugin(id.clone())),
+                primary: (
+                    "Abrir".to_owned(),
+                    ButtonStyle::Primary,
+                    RowAction::OpenLocalPlugin(id.clone()),
+                ),
                 secondary: Some(("Quitar".to_owned(), RowAction::RemoveLocal(id))),
                 progress: None,
             });
@@ -925,33 +1269,104 @@ impl App {
     fn header(&self, ui: &mut egui::Ui, area: Rect, title: &str, subtitle: &str) -> bool {
         let painter = ui.painter().clone();
         let back_center = Pos2::new(area.left() + 64.0, area.top() + 52.0);
-        let back = ui.interact(Rect::from_center_size(back_center, Vec2::splat(44.0)), egui::Id::unique(("back", title)), Sense::click());
-        let hover = ui.ctx().animate_bool_with_time(back.id, back.hovered(), 0.12);
-        painter.circle_filled(back_center, 22.0, theme::lerp_color(theme::surface(), theme::surface_hi(), hover));
+        let back = ui.interact(
+            Rect::from_center_size(back_center, Vec2::splat(44.0)),
+            egui::Id::unique(("back", title)),
+            Sense::click(),
+        );
+        let hover = ui
+            .ctx()
+            .animate_bool_with_time(back.id, back.hovered(), 0.12);
+        painter.circle_filled(
+            back_center,
+            22.0,
+            theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
+        );
         let chevron = Stroke::new(2.4, theme::text());
-        painter.line_segment([back_center + Vec2::new(4.0, -8.0), back_center + Vec2::new(-4.0, 0.0)], chevron);
-        painter.line_segment([back_center + Vec2::new(-4.0, 0.0), back_center + Vec2::new(4.0, 8.0)], chevron);
-        painter.text(back_center + Vec2::new(40.0, -12.0), Align2::LEFT_CENTER, title, font(30.0), theme::text());
+        painter.line_segment(
+            [
+                back_center + Vec2::new(4.0, -8.0),
+                back_center + Vec2::new(-4.0, 0.0),
+            ],
+            chevron,
+        );
+        painter.line_segment(
+            [
+                back_center + Vec2::new(-4.0, 0.0),
+                back_center + Vec2::new(4.0, 8.0),
+            ],
+            chevron,
+        );
+        painter.text(
+            back_center + Vec2::new(40.0, -12.0),
+            Align2::LEFT_CENTER,
+            title,
+            font(30.0),
+            theme::text(),
+        );
         let subtitle = theme::elide(&painter, subtitle, &font(14.0), area.width() - 200.0);
-        painter.text(back_center + Vec2::new(41.0, 18.0), Align2::LEFT_CENTER, subtitle, font(14.0), theme::muted());
+        painter.text(
+            back_center + Vec2::new(41.0, 18.0),
+            Align2::LEFT_CENTER,
+            subtitle,
+            font(14.0),
+            theme::muted(),
+        );
         back.clicked()
     }
 
     /// Tarjeta informativa centrada; devuelve `true` si se pulsó su botón.
-    fn message_card(&self, ui: &mut egui::Ui, area: Rect, title: &str, body: &str, button: Option<&str>) -> bool {
+    fn message_card(
+        &self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        title: &str,
+        body: &str,
+        button: Option<&str>,
+    ) -> bool {
         let painter = ui.painter().clone();
         let galley = painter.layout(body.to_owned(), font(15.0), theme::muted(), 560.0);
         let height = 96.0 + galley.size().y + if button.is_some() { 64.0 } else { 0.0 };
-        let card = Rect::from_center_size(Pos2::new(area.center().x, area.top() + 40.0 + height / 2.0), Vec2::new(640.0, height));
+        let card = Rect::from_center_size(
+            Pos2::new(area.center().x, area.top() + 40.0 + height / 2.0),
+            Vec2::new(640.0, height),
+        );
         painter.rect_filled(card, 24, theme::surface());
-        painter.text(Pos2::new(card.center().x, card.top() + 40.0), Align2::CENTER_CENTER, title, font(21.0), theme::text());
-        painter.galley(Pos2::new(card.center().x - galley.size().x / 2.0, card.top() + 70.0), galley.clone(), theme::muted());
+        painter.text(
+            Pos2::new(card.center().x, card.top() + 40.0),
+            Align2::CENTER_CENTER,
+            title,
+            font(21.0),
+            theme::text(),
+        );
+        painter.galley(
+            Pos2::new(card.center().x - galley.size().x / 2.0, card.top() + 70.0),
+            galley.clone(),
+            theme::muted(),
+        );
         let Some(label) = button else { return false };
-        let rect = Rect::from_center_size(Pos2::new(card.center().x, card.bottom() - 40.0), Vec2::new(170.0, 42.0));
-        pill_button(ui, rect, label, ButtonStyle::Primary, egui::Id::unique(("message-button", title)))
+        let rect = Rect::from_center_size(
+            Pos2::new(card.center().x, card.bottom() - 40.0),
+            Vec2::new(170.0, 42.0),
+        );
+        pill_button(
+            ui,
+            rect,
+            label,
+            ButtonStyle::Primary,
+            egui::Id::unique(("message-button", title)),
+        )
     }
 
-    fn draw_rows(&mut self, ui: &mut egui::Ui, area: Rect, rows: &[Row], kind: PluginsListKind, list_focused: bool, time: f64) -> Option<RowAction> {
+    fn draw_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        rows: &[Row],
+        kind: PluginsListKind,
+        list_focused: bool,
+        time: f64,
+    ) -> Option<RowAction> {
         let selected = match kind {
             PluginsListKind::Plugins => &mut self.plugins_view.selected,
             PluginsListKind::Catalog => &mut self.catalog_view.selected,
@@ -961,8 +1376,14 @@ impl App {
         let selected_index = *selected;
         let visible = ((area.height() / (ROW_H + ROW_GAP)).floor() as usize).max(1);
         let first = selected_index.saturating_sub(visible.saturating_sub(1));
-        let scroll = ui.ctx().animate_value_with_time(egui::Id::unique(("rows-scroll", kind as u8)), first as f32 * (ROW_H + ROW_GAP), 0.2);
-        let painter = ui.painter().with_clip_rect(area.expand2(Vec2::new(16.0, 4.0)));
+        let scroll = ui.ctx().animate_value_with_time(
+            egui::Id::unique(("rows-scroll", kind as u8)),
+            first as f32 * (ROW_H + ROW_GAP),
+            0.2,
+        );
+        let painter = ui
+            .painter()
+            .with_clip_rect(area.expand2(Vec2::new(16.0, 4.0)));
         let mut clicked = None;
         let mut new_selection = None;
 
@@ -971,17 +1392,30 @@ impl App {
             if top > area.bottom() || top + ROW_H < area.top() {
                 continue;
             }
-            let rect = Rect::from_min_size(Pos2::new(area.left(), top), Vec2::new(area.width(), ROW_H));
+            let rect =
+                Rect::from_min_size(Pos2::new(area.left(), top), Vec2::new(area.width(), ROW_H));
             let is_selected = list_focused && index == selected_index;
-            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("row", kind as u8, index)), is_selected, 0.15);
+            let t = ui.ctx().animate_bool_with_time(
+                egui::Id::unique(("row", kind as u8, index)),
+                is_selected,
+                0.15,
+            );
             if is_selected {
                 theme::selection_glow(&painter, rect, 20.0, t * 0.7, time);
             }
-            painter.rect_filled(rect, 20, theme::lerp_color(theme::surface(), theme::surface_hi(), t * 0.6));
+            painter.rect_filled(
+                rect,
+                20,
+                theme::lerp_color(theme::surface(), theme::surface_hi(), t * 0.6),
+            );
             if is_selected {
                 theme::selection_ring(&painter, rect.shrink(4.0), 18.0, t * 0.8, time);
             }
-            let hit = ui.interact(rect.intersect(area), egui::Id::unique(("row-hit", kind as u8, index)), Sense::click());
+            let hit = ui.interact(
+                rect.intersect(area),
+                egui::Id::unique(("row-hit", kind as u8, index)),
+                Sense::click(),
+            );
             if hit.clicked() {
                 new_selection = Some(index);
             }
@@ -1013,16 +1447,38 @@ impl App {
             if !painted_cover {
                 let badge = Pos2::new(rect.left() + 43.0, rect.center().y);
                 painter.circle_filled(badge, 20.0, row.badge.1);
-                painter.text(badge, Align2::CENTER_CENTER, row.badge.0, font(16.0), Color32::WHITE);
+                painter.text(
+                    badge,
+                    Align2::CENTER_CENTER,
+                    row.badge.0,
+                    font(16.0),
+                    Color32::WHITE,
+                );
             }
 
             let text_left = rect.left() + 84.0;
-            let buttons_w = if row.secondary.is_some() { 280.0 } else { 170.0 };
+            let buttons_w = if row.secondary.is_some() {
+                280.0
+            } else {
+                170.0
+            };
             let text_w = rect.width() - 84.0 - buttons_w - 90.0;
             let title = theme::elide(&painter, &row.title, &font(18.0), text_w);
-            painter.text(Pos2::new(text_left, rect.top() + 28.0), Align2::LEFT_CENTER, title, font(18.0), theme::text());
+            painter.text(
+                Pos2::new(text_left, rect.top() + 28.0),
+                Align2::LEFT_CENTER,
+                title,
+                font(18.0),
+                theme::text(),
+            );
             let detail = theme::elide(&painter, &row.detail, &font(14.0), text_w);
-            painter.text(Pos2::new(text_left, rect.top() + 56.0), Align2::LEFT_CENTER, detail, font(14.0), row.detail_color);
+            painter.text(
+                Pos2::new(text_left, rect.top() + 56.0),
+                Align2::LEFT_CENTER,
+                detail,
+                font(14.0),
+                row.detail_color,
+            );
             painter.text(
                 Pos2::new(rect.right() - buttons_w - 24.0, rect.center().y),
                 Align2::RIGHT_CENTER,
@@ -1033,22 +1489,49 @@ impl App {
 
             let mut x = rect.right() - 24.0;
             if let Some((label, action)) = &row.secondary {
-                let button = Rect::from_min_size(Pos2::new(x - 100.0, rect.center().y - 19.0), Vec2::new(100.0, 38.0));
-                if pill_button(ui, button, label, ButtonStyle::Quiet, egui::Id::unique(("secondary", kind as u8, index))) {
+                let button = Rect::from_min_size(
+                    Pos2::new(x - 100.0, rect.center().y - 19.0),
+                    Vec2::new(100.0, 38.0),
+                );
+                if pill_button(
+                    ui,
+                    button,
+                    label,
+                    ButtonStyle::Quiet,
+                    egui::Id::unique(("secondary", kind as u8, index)),
+                ) {
                     clicked = Some(action.clone());
                 }
                 x -= 112.0;
             }
-            let button = Rect::from_min_size(Pos2::new(x - 158.0, rect.center().y - 19.0), Vec2::new(158.0, 38.0));
+            let button = Rect::from_min_size(
+                Pos2::new(x - 158.0, rect.center().y - 19.0),
+                Vec2::new(158.0, 38.0),
+            );
             let (label, style, action) = &row.primary;
             match row.progress {
                 Some(fraction) => {
-                    painter.text(Pos2::new(button.center().x, button.top() + 8.0), Align2::CENTER_CENTER, label, font(13.0), theme::muted());
-                    let bar = Rect::from_min_size(Pos2::new(button.left(), button.center().y + 6.0), Vec2::new(button.width(), 6.0));
+                    painter.text(
+                        Pos2::new(button.center().x, button.top() + 8.0),
+                        Align2::CENTER_CENTER,
+                        label,
+                        font(13.0),
+                        theme::muted(),
+                    );
+                    let bar = Rect::from_min_size(
+                        Pos2::new(button.left(), button.center().y + 6.0),
+                        Vec2::new(button.width(), 6.0),
+                    );
                     theme::progress_bar(&painter, bar, fraction, time);
                 }
                 None => {
-                    if pill_button(ui, button, label, *style, egui::Id::unique(("primary", kind as u8, index))) {
+                    if pill_button(
+                        ui,
+                        button,
+                        label,
+                        *style,
+                        egui::Id::unique(("primary", kind as u8, index)),
+                    ) {
                         clicked = Some(action.clone());
                     }
                 }
@@ -1072,24 +1555,71 @@ enum PluginsListKind {
     LocalCatalog,
 }
 
-fn pill_button(ui: &mut egui::Ui, rect: Rect, label: &str, style: ButtonStyle, id: egui::Id) -> bool {
-    let sense = if style == ButtonStyle::Disabled { Sense::hover() } else { Sense::click() };
+fn pill_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    label: &str,
+    style: ButtonStyle,
+    id: egui::Id,
+) -> bool {
+    let sense = if style == ButtonStyle::Disabled {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
     let response = ui.interact(rect, id, sense);
-    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() && style != ButtonStyle::Disabled, 0.12);
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id,
+        response.hovered() && style != ButtonStyle::Disabled,
+        0.12,
+    );
     let painter = ui.painter();
     let radius = (rect.height() / 2.0) as u8;
     match style {
         ButtonStyle::Primary => {
-            theme::gradient_rect(painter, rect, rect.height() / 2.0, theme::lerp_color(theme::accent(), Color32::WHITE, 0.12 * hover), theme::accent_deep());
-            painter.text(rect.center(), Align2::CENTER_CENTER, label, font(15.0), Color32::from_rgb(0x0E, 0x10, 0x16));
+            theme::gradient_rect(
+                painter,
+                rect,
+                rect.height() / 2.0,
+                theme::lerp_color(theme::accent(), Color32::WHITE, 0.12 * hover),
+                theme::accent_deep(),
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(15.0),
+                Color32::from_rgb(0x0E, 0x10, 0x16),
+            );
         }
         ButtonStyle::Quiet => {
-            painter.rect_filled(rect, radius, theme::lerp_color(theme::surface_hi(), theme::line(), hover));
-            painter.text(rect.center(), Align2::CENTER_CENTER, label, font(15.0), theme::text());
+            painter.rect_filled(
+                rect,
+                radius,
+                theme::lerp_color(theme::surface_hi(), theme::line(), hover),
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(15.0),
+                theme::text(),
+            );
         }
         ButtonStyle::Disabled => {
-            painter.rect_stroke(rect, radius, Stroke::new(1.0, theme::line()), egui::StrokeKind::Inside);
-            painter.text(rect.center(), Align2::CENTER_CENTER, label, font(15.0), theme::muted());
+            painter.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, theme::line()),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(15.0),
+                theme::muted(),
+            );
         }
     }
     response.clicked()
@@ -1105,27 +1635,66 @@ fn kind_badge(kind: &str) -> (&'static str, Color32) {
     }
 }
 
-fn filter_chip(ui: &mut egui::Ui, rect: Rect, label: &str, active: bool, focused: bool, id: egui::Id) -> bool {
+fn filter_chip(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    label: &str,
+    active: bool,
+    focused: bool,
+    id: egui::Id,
+) -> bool {
     let response = ui.interact(rect, id, Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id, response.hovered(), 0.12);
     let painter = ui.painter();
     let radius = (rect.height() / 2.0) as u8;
     if active {
         painter.rect_filled(rect, radius, theme::accent());
-        painter.text(rect.center(), Align2::CENTER_CENTER, label, font(13.0), Color32::from_rgb(0x0E, 0x10, 0x16));
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font(13.0),
+            Color32::from_rgb(0x0E, 0x10, 0x16),
+        );
     } else {
-        painter.rect_filled(rect, radius, theme::lerp_color(theme::surface(), theme::surface_hi(), hover));
-        painter.rect_stroke(rect, radius, Stroke::new(1.0, theme::line()), egui::StrokeKind::Inside);
-        painter.text(rect.center(), Align2::CENTER_CENTER, label, font(13.0), theme::text());
+        painter.rect_filled(
+            rect,
+            radius,
+            theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
+        );
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, theme::line()),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font(13.0),
+            theme::text(),
+        );
     }
     if focused {
-        painter.rect_stroke(rect.expand(2.0), radius.saturating_add(2), Stroke::new(2.0, theme::accent()), egui::StrokeKind::Outside);
+        painter.rect_stroke(
+            rect.expand(2.0),
+            radius.saturating_add(2),
+            Stroke::new(2.0, theme::accent()),
+            egui::StrokeKind::Outside,
+        );
     }
     response.clicked()
 }
 
 fn form_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
-    ui.label(egui::RichText::new(label).font(font(14.0)).color(theme::muted()));
+    ui.label(
+        egui::RichText::new(label)
+            .font(font(14.0))
+            .color(theme::muted()),
+    );
     ui.add(
         egui::TextEdit::singleline(value)
             .desired_width(540.0)
@@ -1179,10 +1748,13 @@ fn extract_variant_tags(
                             let is_romset_slug = is_arcade
                                 && (file_stem.as_deref() == Some(lower.as_str())
                                     || (lower.len() <= 12
-                                        && lower.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')));
+                                        && lower.chars().all(|c| {
+                                            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'
+                                        })));
                             let dup_region = region.is_some_and(|r| r.eq_ignore_ascii_case(tag));
                             let dup_lang = language.is_some_and(|l| l.eq_ignore_ascii_case(tag));
-                            let dup_existing = tags.iter().any(|t: &String| t.eq_ignore_ascii_case(tag));
+                            let dup_existing =
+                                tags.iter().any(|t: &String| t.eq_ignore_ascii_case(tag));
                             if !is_romset_slug && !dup_region && !dup_lang && !dup_existing {
                                 tags.push(tag.to_owned());
                             }

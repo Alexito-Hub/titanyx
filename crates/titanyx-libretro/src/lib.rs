@@ -13,6 +13,6 @@ mod core;
 pub mod ffi;
 mod log;
 
-pub use callbacks::{Frontend, PixelFormat, VideoFrame};
+pub use callbacks::{Frontend, InputSource, PixelFormat, VideoFrame};
 pub use core::{Core, CoreDirs, CoreError, CoreInfo};
 pub use log::recent_core_logs;

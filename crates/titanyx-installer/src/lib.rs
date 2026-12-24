@@ -3,18 +3,16 @@
 //!
 //! | Paquete | Origen | Verificación |
 //! |---|---|---|
-//! | Núcleos libretro | `buildbot.libretro.com` (nightly) | HTTPS |
-//! | PCSX2 | GitHub `PCSX2/pcsx2` (release estable) | SHA-256 publicado por GitHub |
+//! | Núcleos libretro y sus archivos | `buildbot.libretro.com` (nightly) | HTTPS |
 //! | RPCS3 | GitHub `RPCS3/rpcs3-binaries-win` | SHA-256 publicado por GitHub |
-//! | shadPS4 | GitHub `shadps4-emu/shadPS4` | SHA-256 publicado por GitHub |
-//! | Dolphin | API de versiones de `dolphin-emu.org` | HTTPS |
+//! | Firmware de PS3 | Servidor de actualizaciones de Sony | HTTPS o HTTP, el que publique Sony |
 //!
 //! Proceso: resolver URL → descargar en streaming (hash al vuelo, sin cargar
 //! el fichero en RAM) → verificar → extraer en una carpeta temporal →
 //! sustituir la instalación anterior de golpe (rename). Una instalación a
 //! medias nunca queda en el sitio definitivo.
 //!
-//! Nunca se descargan juegos, BIOS ni firmwares de consola.
+//! Nunca se descargan juegos ni BIOS.
 
 use std::path::{Path, PathBuf};
 
@@ -25,15 +23,15 @@ use tokio::io::AsyncWriteExt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Package {
-    /// Nombre base del núcleo (`<name>_libretro.dll`).
+    /// Nombre base del núcleo (`<name>_libretro.dll`), con los archivos de
+    /// apoyo que necesite (ver [`support_files`]).
     LibretroCore(&'static str),
-    Pcsx2,
-    Dolphin,
+    /// Solo para instalar paquetes `.pkg` de PS3 en segundo plano.
     Rpcs3,
-    ShadPs4,
     /// Bases de datos oficiales (FBNeo, MAME 2003+, MAME) para auditar romsets Arcade.
     ArcadeDats,
-    /// Firmware oficial de PS3 distribuido por Sony (`PS3UPDAT.PUP`), instalado en RPCS3.
+    /// Firmware oficial de PS3 distribuido por Sony (`PS3UPDAT.PUP`). Lo
+    /// instala el núcleo en su primer arranque.
     Ps3Firmware,
 }
 
@@ -41,10 +39,7 @@ impl Package {
     pub fn display_name(self) -> String {
         match self {
             Package::LibretroCore(core) => format!("núcleo {core}"),
-            Package::Pcsx2 => "PCSX2".into(),
-            Package::Dolphin => "Dolphin".into(),
-            Package::Rpcs3 => "RPCS3".into(),
-            Package::ShadPs4 => "shadPS4".into(),
+            Package::Rpcs3 => "instalador de paquetes PS3".into(),
             Package::ArcadeDats => "bases DAT Arcade".into(),
             Package::Ps3Firmware => "firmware PS3".into(),
         }
@@ -54,10 +49,7 @@ impl Package {
     fn emulator_layout(self) -> Option<(&'static str, &'static str)> {
         match self {
             Package::LibretroCore(_) | Package::ArcadeDats | Package::Ps3Firmware => None,
-            Package::Pcsx2 => Some(("pcsx2", "pcsx2-qt")),
-            Package::Dolphin => Some(("dolphin", "Dolphin")),
             Package::Rpcs3 => Some(("rpcs3", "rpcs3")),
-            Package::ShadPs4 => Some(("shadps4", "shadPS4")),
         }
     }
 }
@@ -75,7 +67,9 @@ impl InstallDirs {
         match package {
             Package::LibretroCore(core) => {
                 let path = self.cores.join(core_filename(core));
-                path.is_file().then_some(path)
+                let ready = support_files(core)
+                    .is_none_or(|(_, marker)| self.emulators.join(marker).is_file());
+                (path.is_file() && ready).then_some(path)
             }
             Package::ArcadeDats => {
                 let dir = self.system.join("arcade-dats");
@@ -85,10 +79,18 @@ impl InstallDirs {
                 .then_some(dir)
             }
             Package::Ps3Firmware => {
-                let exe = self.installed(Package::Rpcs3)?;
-                let root = exe.parent()?;
-                let module_dir = root.join("dev_flash").join("vsh").join("module");
-                module_dir.is_dir().then_some(module_dir)
+                let installed = self
+                    .emulators
+                    .join("rpcs3")
+                    .join("dev_flash")
+                    .join("vsh")
+                    .join("module");
+                let package = self.emulators.join(PS3_FIRMWARE);
+                if installed.is_dir() {
+                    Some(installed)
+                } else {
+                    package.is_file().then_some(package)
+                }
             }
             other => {
                 let (folder, exe) = other.emulator_layout()?;
@@ -110,6 +112,19 @@ impl InstallDirs {
                 }
             }
         }
+    }
+}
+
+/// Nombre con el que el núcleo de PS3 busca el firmware.
+const PS3_FIRMWARE: &str = "PS3UPDAT.PUP";
+
+/// Archivos que un núcleo necesita además de su DLL (base de datos de juegos,
+/// fuentes, sombreadores): paquete oficial y un fichero que demuestra que está.
+fn support_files(core: &str) -> Option<(&'static str, &'static str)> {
+    match core {
+        "pcsx2" => Some(("LRPS2.zip", "pcsx2/resources/GameIndex.yaml")),
+        "dolphin" => Some(("Dolphin.zip", "dolphin-emu/Sys/codehandler.bin")),
+        _ => None,
     }
 }
 
@@ -201,13 +216,20 @@ async fn install_standard(
     progress(Progress::Extracting);
     let result = match package.emulator_layout() {
         None => {
-            let Package::LibretroCore(core) = package else { unreachable!() };
+            let Package::LibretroCore(core) = package else {
+                unreachable!()
+            };
             tokio::fs::create_dir_all(&dirs.cores).await?;
             let cores = dirs.cores.clone();
             let archive_path = archive.clone();
             run_blocking(move || extract_zip(&archive_path, &cores)).await?;
             let path = dirs.cores.join(core_filename(core));
-            path.is_file().then_some(path).ok_or_else(|| InstallError::MissingExecutable(core_filename(core)))
+            if path.is_file() {
+                install_support_files(core, dirs, client, progress).await?;
+                Ok(path)
+            } else {
+                Err(InstallError::MissingExecutable(core_filename(core)))
+            }
         }
         Some((folder, exe)) => {
             let target = dirs.emulators.join(folder);
@@ -221,7 +243,6 @@ async fn install_standard(
             if find_executable(&staging, exe).is_none() {
                 return Err(InstallError::MissingExecutable(exe.into()));
             }
-            enable_portable_mode(package, &staging, exe)?;
             if target.exists() {
                 // Conservar datos de usuario de la instalación previa no es
                 // trabajo del instalador: se mueve a una copia con fecha.
@@ -237,6 +258,32 @@ async fn install_standard(
     };
     tokio::fs::remove_file(&archive).await.ok();
     result
+}
+
+async fn install_support_files(
+    core: &str,
+    dirs: &InstallDirs,
+    client: &reqwest::Client,
+    progress: &mut impl FnMut(Progress),
+) -> Result<(), InstallError> {
+    let Some((file_name, marker)) = support_files(core) else {
+        return Ok(());
+    };
+    if dirs.emulators.join(marker).is_file() {
+        return Ok(());
+    }
+    let archive = dirs.emulators.join(".downloads").join(file_name);
+    let url = format!("https://buildbot.libretro.com/assets/system/{file_name}");
+    download(client, &url, &archive, None, progress).await?;
+    progress(Progress::Extracting);
+    let (source, dest) = (archive.clone(), dirs.emulators.clone());
+    run_blocking(move || extract_zip(&source, &dest)).await?;
+    tokio::fs::remove_file(&archive).await.ok();
+    if dirs.emulators.join(marker).is_file() {
+        Ok(())
+    } else {
+        Err(InstallError::MissingExecutable(marker.into()))
+    }
 }
 
 const ARCADE_DAT_SOURCES: &[(&str, &str)] = &[
@@ -279,17 +326,14 @@ async fn install_arcade_dats(
     Ok(dir)
 }
 
-const SONY_PS3_UPDATELIST: &str = "http://fus01.ps3.update.playstation.net/update/ps3/list/us/ps3-updatelist.txt";
+const SONY_PS3_UPDATELIST: &str =
+    "http://fus01.ps3.update.playstation.net/update/ps3/list/us/ps3-updatelist.txt";
 
 async fn install_ps3_firmware(
     dirs: &InstallDirs,
     client: &reqwest::Client,
     progress: &mut impl FnMut(Progress),
 ) -> Result<PathBuf, InstallError> {
-    let rpcs3_exe = match dirs.installed(Package::Rpcs3) {
-        Some(exe) => exe,
-        None => install_standard(Package::Rpcs3, dirs, client, progress).await?,
-    };
     progress(Progress::Resolving);
     let response = client.get(SONY_PS3_UPDATELIST).send().await?;
     if !response.status().is_success() {
@@ -302,43 +346,11 @@ async fn install_ps3_firmware(
 
     let downloads = dirs.emulators.join(".downloads");
     tokio::fs::create_dir_all(&downloads).await?;
-    let pup_path = downloads.join("PS3UPDAT.PUP");
-    let _digest = download(client, &pup_url, &pup_path, None, progress).await?;
-
-    progress(Progress::Extracting);
-    let rpcs3_dir = rpcs3_exe
-        .parent()
-        .ok_or_else(|| InstallError::MissingExecutable("rpcs3".into()))?
-        .to_path_buf();
-    ensure_rpcs3_silent_gui(&rpcs3_dir);
-    let exe_clone = rpcs3_exe.clone();
-    let pup_clone = pup_path.clone();
-    let dir_clone = rpcs3_dir.clone();
-    run_blocking(move || {
-        let mut cmd = std::process::Command::new(&exe_clone);
-        cmd.args(["--no-gui", "--installfw"]).arg(&pup_clone).current_dir(&dir_clone);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let status = cmd.status()?;
-        if !status.success() {
-            return Err(InstallError::Extract(format!(
-                "RPCS3 no pudo instalar PS3UPDAT.PUP (código {status})"
-            )));
-        }
-        Ok(())
-    })
-    .await?;
-
-    tokio::fs::remove_file(&pup_path).await.ok();
-    let module_dir = rpcs3_dir.join("dev_flash").join("vsh").join("module");
-    if module_dir.is_dir() {
-        Ok(module_dir)
-    } else {
-        Err(InstallError::Extract("tras instalar PS3UPDAT.PUP no apareció dev_flash".into()))
-    }
+    let partial = downloads.join(PS3_FIRMWARE);
+    download(client, &pup_url, &partial, None, progress).await?;
+    let target = dirs.emulators.join(PS3_FIRMWARE);
+    tokio::fs::rename(&partial, &target).await?;
+    Ok(target)
 }
 
 pub fn parse_ps3_updatelist_url(text: &str) -> Option<String> {
@@ -355,39 +367,25 @@ pub fn parse_ps3_updatelist_url(text: &str) -> Option<String> {
     None
 }
 
-fn ensure_rpcs3_silent_gui(rpcs3_dir: &Path) {
-    let gui_dir = rpcs3_dir.join("GuiConfigs");
-    if std::fs::create_dir_all(&gui_dir).is_err() {
-        return;
-    }
-    let ini = gui_dir.join("CurrentSettings.ini");
-    let mut text = std::fs::read_to_string(&ini).unwrap_or_default();
-    if !text.contains("showWelcomeScreen=") {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str("[main_window]\nshowWelcomeScreen=false\n\n[Meta]\ncheckUpdateStart=false\n");
-        let _ = std::fs::write(ini, text);
-    }
-}
-
 async fn resolve(package: Package, client: &reqwest::Client) -> Result<Artifact, InstallError> {
     match package {
         Package::LibretroCore(core) => {
             let file_name = format!("{}.zip", core_filename(core));
             Ok(Artifact {
-                url: format!("https://buildbot.libretro.com/nightly/{}/latest/{file_name}", buildbot_platform()?),
+                url: format!(
+                    "https://buildbot.libretro.com/nightly/{}/latest/{file_name}",
+                    buildbot_platform()?
+                ),
                 file_name,
                 sha256: None,
             })
         }
-        Package::Pcsx2 => github_asset(client, "PCSX2/pcsx2", |n| n.ends_with("-windows-x64-Qt.7z")).await,
-        Package::Rpcs3 => github_asset(client, "RPCS3/rpcs3-binaries-win", |n| n.ends_with("_win64_msvc.7z")).await,
-        Package::ShadPs4 => {
-            github_asset(client, "shadps4-emu/shadPS4", |n| n.starts_with("shadps4-win64-sdl-") && n.ends_with(".zip"))
-                .await
+        Package::Rpcs3 => {
+            github_asset(client, "RPCS3/rpcs3-binaries-win", |n| {
+                n.ends_with("_win64_msvc.7z")
+            })
+            .await
         }
-        Package::Dolphin => dolphin_artifact(client).await,
         Package::ArcadeDats | Package::Ps3Firmware => {
             unreachable!("manejado directamente en install()")
         }
@@ -422,10 +420,16 @@ async fn github_asset(
     matches: impl Fn(&str) -> bool,
 ) -> Result<Artifact, InstallError> {
     if !cfg!(all(windows, target_arch = "x86_64")) {
-        return Err(InstallError::NoAsset(format!("{repo}: solo hay builds automáticas para Windows x64")));
+        return Err(InstallError::NoAsset(format!(
+            "{repo}: solo hay builds automáticas para Windows x64"
+        )));
     }
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let response = client.get(url).header("Accept", "application/vnd.github+json").send().await?;
+    let response = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?;
     if !response.status().is_success() {
         return Err(InstallError::Status(response.status()));
     }
@@ -436,40 +440,12 @@ async fn github_asset(
         .find(|a| matches(&a.name))
         .ok_or_else(|| InstallError::NoAsset(repo.into()))?;
     Ok(Artifact {
-        sha256: asset.digest.and_then(|d| d.strip_prefix("sha256:").map(str::to_owned)),
+        sha256: asset
+            .digest
+            .and_then(|d| d.strip_prefix("sha256:").map(str::to_owned)),
         url: asset.browser_download_url,
         file_name: asset.name,
     })
-}
-
-#[derive(Deserialize)]
-struct DolphinRelease {
-    artifacts: Vec<DolphinArtifact>,
-}
-
-#[derive(Deserialize)]
-struct DolphinArtifact {
-    system: String,
-    url: String,
-}
-
-async fn dolphin_artifact(client: &reqwest::Client) -> Result<Artifact, InstallError> {
-    if !cfg!(all(windows, target_arch = "x86_64")) {
-        return Err(InstallError::NoAsset("Dolphin: solo hay builds automáticas para Windows x64".into()));
-    }
-    // "beta" en la API de Dolphin = versiones de release (2509, 2609b…).
-    let response = client.get("https://dolphin-emu.org/update/latest/beta/").send().await?;
-    if !response.status().is_success() {
-        return Err(InstallError::Status(response.status()));
-    }
-    let release: DolphinRelease = response.json().await?;
-    let artifact = release
-        .artifacts
-        .into_iter()
-        .find(|a| a.system == "Windows x64")
-        .ok_or_else(|| InstallError::NoAsset("Dolphin Windows x64".into()))?;
-    let file_name = artifact.url.rsplit('/').next().unwrap_or("dolphin.7z").to_owned();
-    Ok(Artifact { url: artifact.url, file_name, sha256: None })
 }
 
 /// Descarga un fichero y solo lo deja en `target` si su SHA-256 coincide con
@@ -542,7 +518,11 @@ async fn download(
     file.flush().await?;
     drop(file);
     tokio::fs::rename(&partial, target).await?;
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 async fn run_blocking<T: Send + 'static>(
@@ -551,17 +531,23 @@ async fn run_blocking<T: Send + 'static>(
     // El runtime es `current_thread`: la extracción (CPU + disco) va a un hilo
     // propio para no congelar las descargas en curso.
     let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new().name("extract".into()).spawn(move || {
-        let _ = tx.send(job());
-    })?;
-    rx.await.map_err(|_| InstallError::Extract("el hilo de extracción terminó sin resultado".into()))?
+    std::thread::Builder::new()
+        .name("extract".into())
+        .spawn(move || {
+            let _ = tx.send(job());
+        })?;
+    rx.await
+        .map_err(|_| InstallError::Extract("el hilo de extracción terminó sin resultado".into()))?
 }
 
 fn extract_any(archive: &Path, dest: &Path) -> Result<(), InstallError> {
     match archive.extension().and_then(|e| e.to_str()) {
-        Some("7z") => sevenz_rust2::decompress_file(archive, dest).map_err(|e| InstallError::Extract(e.to_string())),
+        Some("7z") => sevenz_rust2::decompress_file(archive, dest)
+            .map_err(|e| InstallError::Extract(e.to_string())),
         Some("zip") => extract_zip(archive, dest),
-        other => Err(InstallError::Extract(format!("formato no soportado: {other:?}"))),
+        other => Err(InstallError::Extract(format!(
+            "formato no soportado: {other:?}"
+        ))),
     }
 }
 
@@ -569,7 +555,8 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), InstallError> {
     let file = std::fs::File::open(archive)?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| InstallError::Extract(e.to_string()))?;
     // `extract` rechaza rutas con `..` o absolutas (zip-slip).
-    zip.extract(dest).map_err(|e| InstallError::Extract(e.to_string()))
+    zip.extract(dest)
+        .map_err(|e| InstallError::Extract(e.to_string()))
 }
 
 /// Busca `<exe>` (+ `.exe` en Windows) hasta dos niveles bajo `dir`
@@ -586,21 +573,6 @@ pub fn find_executable(dir: &Path, exe: &str) -> Option<PathBuf> {
     })
 }
 
-/// Configuración y partidas junto al ejecutable, no en Documentos: la
-/// instalación es autocontenida y `titanyx-launcher` sabe dónde está el INI.
-fn enable_portable_mode(package: Package, root: &Path, exe: &str) -> Result<(), InstallError> {
-    let Some(exe_dir) = find_executable(root, exe).and_then(|p| p.parent().map(Path::to_path_buf)) else {
-        return Ok(());
-    };
-    match package {
-        Package::Pcsx2 => std::fs::write(exe_dir.join("portable.ini"), "")?,
-        Package::Dolphin => std::fs::write(exe_dir.join("portable.txt"), "")?,
-        // RPCS3 y shadPS4 ya guardan sus datos junto al ejecutable.
-        _ => {}
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,7 +583,10 @@ mod tests {
         let exe = format!("Dolphin{}", std::env::consts::EXE_SUFFIX);
         std::fs::create_dir_all(root.join("Dolphin-x64")).unwrap();
         std::fs::write(root.join("Dolphin-x64").join(&exe), b"").unwrap();
-        assert_eq!(find_executable(&root, "Dolphin"), Some(root.join("Dolphin-x64").join(&exe)));
+        assert_eq!(
+            find_executable(&root, "Dolphin"),
+            Some(root.join("Dolphin-x64").join(&exe))
+        );
         std::fs::write(root.join(&exe), b"").unwrap();
         assert_eq!(find_executable(&root, "Dolphin"), Some(root.join(&exe)));
         assert_eq!(find_executable(&root, "rpcs3"), None);
@@ -623,16 +598,27 @@ mod tests {
         let sample = "# US\nDest=84;CompatibleSystemSoftwareVersion=4.9300-;\nDest=84;ImageVersion=00010b94;SystemSoftwareVersion=4.9300;CDN=http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP;CDN_Timeout=30;\n";
         assert_eq!(
             parse_ps3_updatelist_url(sample).as_deref(),
-            Some("http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP")
+            Some(
+                "http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP"
+            )
         );
     }
 
     #[test]
     fn core_urls_point_to_the_official_buildbot() {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let client = http_client().unwrap();
-        let artifact = runtime.block_on(resolve(Package::LibretroCore("snes9x"), &client)).unwrap();
-        assert!(artifact.url.starts_with("https://buildbot.libretro.com/nightly/"));
+        let artifact = runtime
+            .block_on(resolve(Package::LibretroCore("snes9x"), &client))
+            .unwrap();
+        assert!(
+            artifact
+                .url
+                .starts_with("https://buildbot.libretro.com/nightly/")
+        );
         assert!(artifact.url.ends_with("/snes9x_libretro.dll.zip") || !cfg!(windows));
     }
 }

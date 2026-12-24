@@ -4,27 +4,32 @@
 
 use std::path::{Path, PathBuf};
 
-use titanyx_launcher::{
-    pcsx2::Pcsx2PerformanceConfig, rpcs3::Rpcs3PerformanceConfig, shadps4::ShadPs4PerformanceConfig,
-};
 use serde::{Deserialize, Serialize};
+use titanyx_launcher::options::GraphicsPrefs;
+#[cfg(windows)]
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PerformanceProfile {
     /// Detecta CPU, RAM y GPU del dispositivo y elige el perfil óptimo (Equilibrado por defecto).
     Auto,
-    /// Prioridad absoluta a 60 fps estables (PS2 1x nativa, filtrado ligero).
+    /// Prioridad absoluta a 60 fps estables (consolas 3D a su resolución original).
     Performance,
-    /// Predeterminado de fábrica: PS2 2x HD (720p), Vulkan/D3D12, MTVU y panorámico 16:9.
+    /// Predeterminado de fábrica: consolas 3D a 2x, o a 1x con gráfica integrada.
     #[default]
     Balanced,
-    /// Máxima nitidez visual: PS2 3x Full HD (1080p) y filtrado anisotrópico 8x.
+    /// Máxima nitidez: consolas 3D a 3x o más.
     HighQuality,
 }
 
 impl PerformanceProfile {
-    pub const ALL: [Self; 4] = [Self::Auto, Self::Performance, Self::Balanced, Self::HighQuality];
+    pub const ALL: [Self; 4] = [
+        Self::Auto,
+        Self::Performance,
+        Self::Balanced,
+        Self::HighQuality,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -47,9 +52,11 @@ impl PerformanceProfile {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Auto => "Se adapta automáticamente a la CPU, RAM y GPU de este equipo.",
-            Self::Performance => "PS2 a 1x nativa · máxima fluidez para equipos modestos o integradas.",
-            Self::Balanced => "PS2 a 2x HD (720p) · Vulkan/D3D12 · óptimo para la mayoría de PCs.",
-            Self::HighQuality => "PS2 a 3x Full HD (1080p) · anisotrópico 8x · ideal para GPU dedicada.",
+            Self::Performance => "Consolas 3D a su resolución original · máxima fluidez.",
+            Self::Balanced => {
+                "Consolas 3D a 2x HD, o a su resolución original si la gráfica es integrada."
+            }
+            Self::HighQuality => "Consolas 3D a 3x Full HD o más · para gráficas dedicadas.",
         }
     }
 }
@@ -65,7 +72,12 @@ pub enum AspectRatio {
 }
 
 impl AspectRatio {
-    pub const ALL: [Self; 4] = [Self::Auto, Self::Classic4x3, Self::Widescreen16x9, Self::Fill];
+    pub const ALL: [Self; 4] = [
+        Self::Auto,
+        Self::Classic4x3,
+        Self::Widescreen16x9,
+        Self::Fill,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -92,41 +104,6 @@ impl VideoFilter {
         match self {
             Self::Sharp => "Nítido (píxel)",
             Self::Smooth => "Suave (bilineal)",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Ps2Renderer {
-    #[default]
-    Auto,
-    Vulkan,
-    D3d12,
-    D3d11,
-    OpenGl,
-}
-
-impl Ps2Renderer {
-    pub const ALL: [Self; 5] = [Self::Auto, Self::Vulkan, Self::D3d12, Self::D3d11, Self::OpenGl];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto (GPU)",
-            Self::Vulkan => "Vulkan",
-            Self::D3d12 => "Direct3D 12",
-            Self::D3d11 => "Direct3D 11",
-            Self::OpenGl => "OpenGL",
-        }
-    }
-
-    pub fn pcsx2_id(self) -> i32 {
-        match self {
-            Self::Auto => -1,
-            Self::Vulkan => 14,
-            Self::D3d12 => 12,
-            Self::D3d11 => 13,
-            Self::OpenGl => 10,
         }
     }
 }
@@ -162,15 +139,23 @@ pub struct HardwareProfile {
     pub cpu_threads: usize,
     pub ram_gb: u32,
     pub gpu_name: String,
+    /// Gráfica integrada: comparte memoria y potencia con el procesador.
+    pub integrated_gpu: bool,
     pub recommended: PerformanceProfile,
 }
 
 impl HardwareProfile {
     pub fn detect(gpu_name: String) -> Self {
         let cpu_threads = std::thread::available_parallelism().map_or(4, usize::from);
-        let ram_gb = crate::embed::system_ram_gb();
+        let ram_gb = system_ram_gb();
         let recommended = recommend_tier(cpu_threads, ram_gb, &gpu_name);
-        Self { cpu_threads, ram_gb, gpu_name, recommended }
+        Self {
+            cpu_threads,
+            ram_gb,
+            integrated_gpu: is_integrated_gpu(&gpu_name),
+            gpu_name,
+            recommended,
+        }
     }
 
     pub fn summary(&self) -> String {
@@ -179,8 +164,49 @@ impl HardwareProfile {
         } else {
             shorten_gpu_name(&self.gpu_name)
         };
-        format!("{} hilos · {} GB RAM · {}", self.cpu_threads, self.ram_gb, gpu)
+        format!(
+            "{} hilos · {} GB RAM · {}",
+            self.cpu_threads, self.ram_gb, gpu
+        )
     }
+}
+
+/// Las Intel Arc y las Radeon RX son dedicadas; el resto de Intel y las
+/// «Radeon Graphics» a secas van dentro del procesador.
+fn is_integrated_gpu(gpu: &str) -> bool {
+    let g = gpu.to_ascii_lowercase();
+    (g.contains("intel") && !g.contains("arc"))
+        || (g.contains("radeon") && g.contains("graphics") && !g.contains(" rx "))
+        || g.contains("microsoft basic")
+}
+
+/// Extrae el nombre del adaptador GPU desde el contexto OpenGL de `eframe` (si está disponible).
+pub fn extract_gpu_name(cc: &eframe::CreationContext<'_>) -> String {
+    if let Some(gl) = &cc.gl {
+        use eframe::glow::HasContext;
+        // SAFETY: `cc.gl` es el contexto GL activo en el hilo principal durante la creación.
+        let renderer = unsafe { gl.get_parameter_string(eframe::glow::RENDERER) };
+        if !renderer.trim().is_empty() {
+            return renderer.trim().to_owned();
+        }
+    }
+    String::new()
+}
+
+/// Memoria RAM total del sistema en GiB (redondeada al entero más cercano).
+fn system_ram_gb() -> u32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: estructura C sin punteros: todo ceros es un valor válido.
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        // SAFETY: `dwLength` inicializado al tamaño exacto de `MEMORYSTATUSEX`.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 {
+            let gb = (status.ullTotalPhys as f64 / (1024.0 * 1024.0 * 1024.0)).round() as u32;
+            return gb.max(1);
+        }
+    }
+    8
 }
 
 fn recommend_tier(cpu_threads: usize, ram_gb: u32, gpu: &str) -> PerformanceProfile {
@@ -234,7 +260,6 @@ pub struct Settings {
     pub aspect_ratio: AspectRatio,
     pub video_filter: VideoFilter,
     pub vsync: bool,
-    pub ps2_renderer: Ps2Renderer,
     pub ps2_resolution: Ps2Resolution,
     pub ps2_widescreen_patches: bool,
     pub volume: u8,
@@ -254,7 +279,6 @@ impl Default for Settings {
             aspect_ratio: AspectRatio::Auto,
             video_filter: VideoFilter::Sharp,
             vsync: true,
-            ps2_renderer: Ps2Renderer::Auto,
             ps2_resolution: Ps2Resolution::FollowProfile,
             ps2_widescreen_patches: true,
             volume: 100,
@@ -298,79 +322,73 @@ impl Settings {
         }
     }
 
-    /// Construye la configuración de motor optimizada para PS2 a partir del perfil y ajustes.
-    pub fn pcsx2_performance_config(&self, hw: &HardwareProfile) -> Pcsx2PerformanceConfig {
-        let tier = self.resolved_profile(hw);
-        let (default_scale, af, mtvu) = match tier {
-            PerformanceProfile::Performance => (1u8, 0u8, hw.cpu_threads >= 3),
-            PerformanceProfile::Balanced | PerformanceProfile::Auto => (2u8, 4u8, hw.cpu_threads >= 4),
-            PerformanceProfile::HighQuality => (3u8, 8u8, hw.cpu_threads >= 4),
-        };
-        let upscale_multiplier = match self.ps2_resolution {
-            Ps2Resolution::FollowProfile => default_scale,
+    /// Lo que se pide a los núcleos 3D según el perfil, los ajustes y el equipo.
+    pub fn graphics_prefs(&self, hw: &HardwareProfile) -> GraphicsPrefs {
+        let scale = match self.ps2_resolution {
+            Ps2Resolution::FollowProfile => match self.resolved_profile(hw) {
+                PerformanceProfile::Performance => 1,
+                // Medido con el menú de PS2 en una Iris Xe: 60 fps a 1x y unos
+                // 40 a 2x. Con integrada, 2x queda como elección manual.
+                PerformanceProfile::Balanced | PerformanceProfile::Auto if hw.integrated_gpu => 1,
+                PerformanceProfile::Balanced | PerformanceProfile::Auto => 2,
+                PerformanceProfile::HighQuality => 3,
+            },
             Ps2Resolution::X1 => 1,
             Ps2Resolution::X2 => 2,
             Ps2Resolution::X3 => 3,
             Ps2Resolution::X4 => 4,
         };
-        let aspect_ratio = match self.aspect_ratio {
-            AspectRatio::Auto => {
-                if self.ps2_widescreen_patches {
-                    "16:9".to_owned()
-                } else {
-                    "Auto 4:3/3:2".to_owned()
-                }
-            }
-            AspectRatio::Classic4x3 => "Auto 4:3/3:2".to_owned(),
-            AspectRatio::Widescreen16x9 => "16:9".to_owned(),
-            AspectRatio::Fill => "Stretch".to_owned(),
-        };
-        Pcsx2PerformanceConfig {
-            renderer: self.ps2_renderer.pcsx2_id(),
-            upscale_multiplier,
-            aspect_ratio,
-            widescreen_patches: self.ps2_widescreen_patches && self.aspect_ratio != AspectRatio::Classic4x3,
-            anisotropic_filtering: af,
-            vsync: self.vsync,
-            mtvu,
-            embedded_window: true,
-            volume_pct: if self.muted { 0 } else { self.volume.min(100) },
-            save_state_on_shutdown: self.auto_save_on_exit,
-            language_spanish: self.language_spanish,
+        GraphicsPrefs {
+            scale,
+            widescreen: self.ps2_widescreen_patches && self.aspect_ratio != AspectRatio::Classic4x3,
+            spanish: self.language_spanish,
         }
     }
+}
 
-    pub fn rpcs3_performance_config(&self, hw: &HardwareProfile) -> Rpcs3PerformanceConfig {
-        let tier = self.resolved_profile(hw);
-        let default_scale = match tier {
-            PerformanceProfile::Performance => 100,
-            PerformanceProfile::Balanced | PerformanceProfile::Auto => 100,
-            PerformanceProfile::HighQuality => 150,
-        };
-        let scale = match self.ps2_resolution {
-            Ps2Resolution::FollowProfile => default_scale,
-            Ps2Resolution::X1 => 100,
-            Ps2Resolution::X2 => 100,
-            Ps2Resolution::X3 => 150,
-            Ps2Resolution::X4 => 200,
-        };
-        Rpcs3PerformanceConfig {
-            resolution_scale_pct: scale,
-            vsync: self.vsync,
-            volume_pct: if self.muted { 0 } else { self.volume.min(100) },
-            language_spanish: self.language_spanish,
-            embedded_window: true,
-        }
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    pub fn shadps4_performance_config(&self, hw: &HardwareProfile) -> ShadPs4PerformanceConfig {
-        let tier = self.resolved_profile(hw);
-        ShadPs4PerformanceConfig {
-            neo_mode: matches!(tier, PerformanceProfile::HighQuality),
-            vsync: self.vsync,
-            volume_pct: if self.muted { 0 } else { self.volume.min(100) },
-            language_spanish: self.language_spanish,
-            embedded_window: true,
-        }
+    #[test]
+    fn integrated_graphics_keep_the_original_resolution_by_default() {
+        let hw = |gpu: &str| HardwareProfile {
+            cpu_threads: 16,
+            ram_gb: 16,
+            gpu_name: gpu.to_owned(),
+            integrated_gpu: is_integrated_gpu(gpu),
+            recommended: PerformanceProfile::Balanced,
+        };
+        let iris = hw("Intel(R) Iris(R) Xe Graphics");
+        let mut settings = Settings::default();
+        assert_eq!(settings.graphics_prefs(&iris).scale, 1);
+        assert_eq!(
+            settings
+                .graphics_prefs(&hw("NVIDIA GeForce RTX 3060"))
+                .scale,
+            2
+        );
+        assert_eq!(
+            settings
+                .graphics_prefs(&hw("Intel(R) Arc(TM) A750 Graphics"))
+                .scale,
+            2
+        );
+        assert_eq!(settings.graphics_prefs(&hw("AMD Radeon RX 6600")).scale, 2);
+        assert_eq!(
+            settings
+                .graphics_prefs(&hw("AMD Radeon(TM) Graphics"))
+                .scale,
+            1
+        );
+
+        settings.ps2_resolution = Ps2Resolution::X2;
+        assert_eq!(
+            settings.graphics_prefs(&iris).scale,
+            2,
+            "la elección del usuario manda"
+        );
+        settings.aspect_ratio = AspectRatio::Classic4x3;
+        assert!(!settings.graphics_prefs(&iris).widescreen);
     }
 }

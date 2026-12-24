@@ -6,10 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use titanyx_launcher::detect::SystemDetector;
-use titanyx_library::{Catalog, ScanReport};
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
+use titanyx_launcher::detect::SystemDetector;
+use titanyx_library::{Catalog, ScanReport};
 
 #[derive(Debug)]
 enum Request {
@@ -22,7 +22,10 @@ enum Request {
 pub enum ScanEvent {
     Progress(ScanReport),
     Finished(ScanReport),
-    Failed { folder: PathBuf, error: String },
+    Failed {
+        folder: PathBuf,
+        error: String,
+    },
     /// No queda nada en cola.
     Idle,
 }
@@ -56,7 +59,12 @@ pub fn spawn(catalog_path: PathBuf, ctx: egui::Context) -> anyhow::Result<Handle
     Ok(Handle { requests, events })
 }
 
-fn run(catalog_path: &Path, inbox: &Receiver<Request>, outbox: &Sender<ScanEvent>, ctx: &egui::Context) {
+fn run(
+    catalog_path: &Path,
+    inbox: &Receiver<Request>,
+    outbox: &Sender<ScanEvent>,
+    ctx: &egui::Context,
+) {
     let mut catalog = match Catalog::open(catalog_path) {
         Ok(catalog) => catalog,
         Err(error) => return tracing::error!(%error, "escáner sin catálogo"),
@@ -78,10 +86,15 @@ fn run(catalog_path: &Path, inbox: &Receiver<Request>, outbox: &Sender<ScanEvent
         };
         for folder in folders {
             if !folder.is_dir() {
-                emit(ScanEvent::Failed { folder, error: "la carpeta no existe o no está montada".into() });
+                emit(ScanEvent::Failed {
+                    folder,
+                    error: "la carpeta no existe o no está montada".into(),
+                });
                 continue;
             }
-            match catalog.scan_folder(&folder, &SystemDetector, |report| emit(ScanEvent::Progress(report.clone()))) {
+            match catalog.scan_folder(&folder, &SystemDetector, |report| {
+                emit(ScanEvent::Progress(report.clone()))
+            }) {
                 Ok(report) => {
                     tracing::info!(
                         folder = %report.folder.display(),
@@ -92,7 +105,10 @@ fn run(catalog_path: &Path, inbox: &Receiver<Request>, outbox: &Sender<ScanEvent
                     );
                     emit(ScanEvent::Finished(report));
                 }
-                Err(error) => emit(ScanEvent::Failed { folder, error: error.to_string() }),
+                Err(error) => emit(ScanEvent::Failed {
+                    folder,
+                    error: error.to_string(),
+                }),
             }
         }
         if inbox.is_empty() {

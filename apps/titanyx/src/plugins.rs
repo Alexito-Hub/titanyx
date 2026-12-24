@@ -15,25 +15,28 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use eframe::egui;
+use futures_util::StreamExt;
 use titanyx_installer::Progress;
 use titanyx_plugins::local::{
-    InstalledLocalPlugin, LocalDiscoverResponse, LocalResource, LocalSourceInput, LocalStore, LocalStreamEvent,
-    parse_discover_json, parse_stream_event,
+    InstalledLocalPlugin, LocalDiscoverResponse, LocalResource, LocalSourceInput, LocalStore,
+    LocalStreamEvent, parse_discover_json, parse_stream_event,
 };
 use titanyx_plugins::registry::{self, IndexEntry, RegistryIndex, TrustedKey};
 use titanyx_plugins::store::{MAX_MANIFEST_BYTES, Store};
 use titanyx_plugins::{CatalogGame, MAX_DOWNLOAD_BYTES};
-use eframe::egui;
-use futures_util::StreamExt;
 
 /// URL del registro oficial (Worker de Cloudflare delante del bucket R2).
-const REGISTRY_URL: Option<&str> = Some("https://auralix-plugins-registry.alessandrovillogas02.workers.dev");
+const REGISTRY_URL: Option<&str> =
+    Some("https://auralix-plugins-registry.alessandrovillogas02.workers.dev");
 const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone)]
 enum Source {
-    Http { base: String },
+    Http {
+        base: String,
+    },
     /// Solo en builds de depuración.
     Dir(PathBuf),
 }
@@ -65,7 +68,11 @@ pub enum JobState {
 enum Job {
     Refresh,
     Install(IndexEntry),
-    DownloadGame { plugin: String, game: CatalogGame, target: PathBuf },
+    DownloadGame {
+        plugin: String,
+        game: CatalogGame,
+        target: PathBuf,
+    },
 }
 
 #[derive(Debug)]
@@ -104,7 +111,11 @@ impl PluginService {
         let (source, keys) = source_and_keys();
         let configured = source.is_some() && !keys.is_empty();
         let shared = Arc::new(Mutex::new(Shared {
-            index: if configured { IndexState::Loading } else { IndexState::NotConfigured },
+            index: if configured {
+                IndexState::Loading
+            } else {
+                IndexState::NotConfigured
+            },
             jobs: HashMap::new(),
             local_catalogs: HashMap::new(),
             installed_changed: false,
@@ -113,19 +124,39 @@ impl PluginService {
             local_install_notice: None,
         }));
         let (jobs, mut inbox) = tokio::sync::mpsc::unbounded_channel::<Job>();
-        let worker = Worker { shared: shared.clone(), store: store.clone(), source, keys, ctx: ctx.clone() };
-        std::thread::Builder::new().name("plugins".into()).spawn(move || {
-            let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-                return tracing::error!("sin runtime para plugins");
-            };
-            runtime.block_on(async move {
-                let Ok(client) = titanyx_installer::http_client() else { return };
-                while let Some(job) = inbox.recv().await {
-                    worker.run(&client, job).await;
-                }
-            });
-        })?;
-        let service = Self { shared, jobs, ctx, store, local_store, homebrew_root };
+        let worker = Worker {
+            shared: shared.clone(),
+            store: store.clone(),
+            source,
+            keys,
+            ctx: ctx.clone(),
+        };
+        std::thread::Builder::new()
+            .name("plugins".into())
+            .spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return tracing::error!("sin runtime para plugins");
+                };
+                runtime.block_on(async move {
+                    let Ok(client) = titanyx_installer::http_client() else {
+                        return;
+                    };
+                    while let Some(job) = inbox.recv().await {
+                        worker.run(&client, job).await;
+                    }
+                });
+            })?;
+        let service = Self {
+            shared,
+            jobs,
+            ctx,
+            store,
+            local_store,
+            homebrew_root,
+        };
         if configured {
             service.refresh();
         }
@@ -151,7 +182,11 @@ impl PluginService {
     }
 
     pub fn local_catalog(&self, plugin_id: &str) -> LocalCatalogState {
-        self.lock().local_catalogs.get(plugin_id).cloned().unwrap_or(LocalCatalogState::Idle)
+        self.lock()
+            .local_catalogs
+            .get(plugin_id)
+            .cloned()
+            .unwrap_or(LocalCatalogState::Idle)
     }
 
     pub fn install(&self, entry: IndexEntry) {
@@ -165,7 +200,11 @@ impl PluginService {
         let target = game_target(&self.homebrew_root, plugin, &game);
         let key = game_key(&target);
         if self.start(&key) {
-            let _ = self.jobs.send(Job::DownloadGame { plugin: plugin.to_owned(), game, target });
+            let _ = self.jobs.send(Job::DownloadGame {
+                plugin: plugin.to_owned(),
+                game,
+                target,
+            });
         }
     }
 
@@ -175,26 +214,33 @@ impl PluginService {
         let store = self.local_store.clone();
         let shared = self.shared.clone();
         let ctx = self.ctx.clone();
-        let _ = std::thread::Builder::new().name("local-plugin-install".into()).spawn(move || {
-            let result = (|| -> Result<String, String> {
-                let current: semver::Version =
-                    env!("CARGO_PKG_VERSION").parse().map_err(|_| "versión de Titanyx inválida".to_owned())?;
-                let installed = store.install_from_path(&path, &current).map_err(|e| e.to_string())?;
-                Ok(installed.manifest.name)
-            })();
-            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-            match result {
-                Ok(name) => {
-                    guard.installed_changed = true;
-                    guard.local_install_notice = Some((true, format!("Plugin local instalado: {name}")));
+        let _ = std::thread::Builder::new()
+            .name("local-plugin-install".into())
+            .spawn(move || {
+                let result = (|| -> Result<String, String> {
+                    let current: semver::Version = env!("CARGO_PKG_VERSION")
+                        .parse()
+                        .map_err(|_| "versión de Titanyx inválida".to_owned())?;
+                    let installed = store
+                        .install_from_path(&path, &current)
+                        .map_err(|e| e.to_string())?;
+                    Ok(installed.manifest.name)
+                })();
+                let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                match result {
+                    Ok(name) => {
+                        guard.installed_changed = true;
+                        guard.local_install_notice =
+                            Some((true, format!("Plugin local instalado: {name}")));
+                    }
+                    Err(error) => {
+                        guard.local_install_notice =
+                            Some((false, format!("No se pudo instalar el plugin: {error}")));
+                    }
                 }
-                Err(error) => {
-                    guard.local_install_notice = Some((false, format!("No se pudo instalar el plugin: {error}")));
-                }
-            }
-            drop(guard);
-            ctx.request_repaint();
-        });
+                drop(guard);
+                ctx.request_repaint();
+            });
     }
 
     pub fn take_local_install_notice(&self) -> Option<(bool, String)> {
@@ -212,28 +258,41 @@ impl PluginService {
         let plugin_id = plugin.manifest.id.clone();
         {
             let mut shared = self.lock();
-            shared.local_catalogs.insert(plugin_id.clone(), LocalCatalogState::Loading);
+            shared
+                .local_catalogs
+                .insert(plugin_id.clone(), LocalCatalogState::Loading);
         }
         self.ctx.request_repaint();
 
         let shared = self.shared.clone();
         let ctx = self.ctx.clone();
-        let _ = std::thread::Builder::new().name("local-plugin-discover".into()).spawn(move || {
-            let outcome = run_local_discover(&plugin, query.as_deref(), system.as_deref(), language.as_deref());
-            let state = match outcome {
-                Ok(mut resp) => {
-                    resp.items.retain(|it| {
-                        it.system
-                            .as_deref()
-                            .is_none_or(|s| titanyx_launcher::System::from_id(s).is_some())
-                    });
-                    LocalCatalogState::Ready(Arc::new(resp))
-                }
-                Err(error) => LocalCatalogState::Failed(error),
-            };
-            shared.lock().unwrap_or_else(|e| e.into_inner()).local_catalogs.insert(plugin_id, state);
-            ctx.request_repaint();
-        });
+        let _ = std::thread::Builder::new()
+            .name("local-plugin-discover".into())
+            .spawn(move || {
+                let outcome = run_local_discover(
+                    &plugin,
+                    query.as_deref(),
+                    system.as_deref(),
+                    language.as_deref(),
+                );
+                let state = match outcome {
+                    Ok(mut resp) => {
+                        resp.items.retain(|it| {
+                            it.system
+                                .as_deref()
+                                .is_none_or(|s| titanyx_launcher::System::from_id(s).is_some())
+                        });
+                        LocalCatalogState::Ready(Arc::new(resp))
+                    }
+                    Err(error) => LocalCatalogState::Failed(error),
+                };
+                shared
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .local_catalogs
+                    .insert(plugin_id, state);
+                ctx.request_repaint();
+            });
     }
 
     /// Añade una fuente HTML/DOM al `config.toml` del plugin y recarga la búsqueda.
@@ -248,41 +307,54 @@ impl PluginService {
         let plugin_id = plugin.manifest.id.clone();
         {
             let mut shared = self.lock();
-            shared.local_catalogs.insert(plugin_id.clone(), LocalCatalogState::Loading);
+            shared
+                .local_catalogs
+                .insert(plugin_id.clone(), LocalCatalogState::Loading);
         }
         self.ctx.request_repaint();
 
         let shared = self.shared.clone();
         let ctx = self.ctx.clone();
-        let _ = std::thread::Builder::new().name("local-plugin-add-source".into()).spawn(move || {
-            match run_local_add_source(&plugin, &input) {
-                Ok(()) => {
-                    let outcome = run_local_discover(&plugin, query.as_deref(), system.as_deref(), language.as_deref());
-                    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.local_install_notice = Some((false, format!("Fuente guardada: {}", input.id.trim())));
-                    guard.local_catalogs.insert(
-                        plugin_id,
-                        match outcome {
-                            Ok(mut resp) => {
-                                resp.items.retain(|it| {
-                                    it.system
-                                        .as_deref()
-                                        .is_none_or(|s| titanyx_launcher::System::from_id(s).is_some())
-                                });
-                                LocalCatalogState::Ready(Arc::new(resp))
-                            }
-                            Err(error) => LocalCatalogState::Failed(error),
-                        },
-                    );
+        let _ = std::thread::Builder::new()
+            .name("local-plugin-add-source".into())
+            .spawn(move || {
+                match run_local_add_source(&plugin, &input) {
+                    Ok(()) => {
+                        let outcome = run_local_discover(
+                            &plugin,
+                            query.as_deref(),
+                            system.as_deref(),
+                            language.as_deref(),
+                        );
+                        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.local_install_notice =
+                            Some((false, format!("Fuente guardada: {}", input.id.trim())));
+                        guard.local_catalogs.insert(
+                            plugin_id,
+                            match outcome {
+                                Ok(mut resp) => {
+                                    resp.items.retain(|it| {
+                                        it.system.as_deref().is_none_or(|s| {
+                                            titanyx_launcher::System::from_id(s).is_some()
+                                        })
+                                    });
+                                    LocalCatalogState::Ready(Arc::new(resp))
+                                }
+                                Err(error) => LocalCatalogState::Failed(error),
+                            },
+                        );
+                    }
+                    Err(error) => {
+                        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.local_install_notice =
+                            Some((false, format!("No se pudo guardar la fuente: {error}")));
+                        guard
+                            .local_catalogs
+                            .insert(plugin_id, LocalCatalogState::Failed(error));
+                    }
                 }
-                Err(error) => {
-                    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.local_install_notice = Some((false, format!("No se pudo guardar la fuente: {error}")));
-                    guard.local_catalogs.insert(plugin_id, LocalCatalogState::Failed(error));
-                }
-            }
-            ctx.request_repaint();
-        });
+                ctx.request_repaint();
+            });
     }
 
     /// Ejecuta `<plugin> download ...` leyendo eventos JSONL de progreso.
@@ -360,10 +432,18 @@ pub fn game_target(root: &Path, plugin: &str, game: &CatalogGame) -> PathBuf {
     let raw = raw.split(['?', '#']).next().unwrap_or(raw);
     let name: String = raw
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ' | '(' | ')') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ' | '(' | ')') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let name = name.trim_start_matches('.');
-    root.join(plugin).join(&game.system).join(if name.is_empty() { "juego" } else { name })
+    root.join(plugin)
+        .join(&game.system)
+        .join(if name.is_empty() { "juego" } else { name })
 }
 
 fn build_local_command(plugin: &InstalledLocalPlugin) -> Command {
@@ -400,17 +480,31 @@ fn run_local_discover(
     if let Some(l) = language.map(str::trim).filter(|l| !l.is_empty()) {
         cmd.args(["--lang", l]);
     }
-    let output = cmd.output().map_err(|e| format!("no se pudo ejecutar {}: {e}", plugin.manifest.runner.command))?;
+    let output = cmd.output().map_err(|e| {
+        format!(
+            "no se pudo ejecutar {}: {e}",
+            plugin.manifest.runner.command
+        )
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let detail = if stderr.is_empty() { format!("código {}", output.status) } else { stderr };
+        let detail = if stderr.is_empty() {
+            format!("código {}", output.status)
+        } else {
+            stderr
+        };
         return Err(detail);
     }
-    let stdout = String::from_utf8(output.stdout).map_err(|_| "la salida del plugin no es UTF-8".to_owned())?;
-    parse_discover_json(stdout.trim()).map_err(|e| format!("respuesta JSON inválida del plugin: {e}"))
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|_| "la salida del plugin no es UTF-8".to_owned())?;
+    parse_discover_json(stdout.trim())
+        .map_err(|e| format!("respuesta JSON inválida del plugin: {e}"))
 }
 
-fn run_local_add_source(plugin: &InstalledLocalPlugin, input: &LocalSourceInput) -> Result<(), String> {
+fn run_local_add_source(
+    plugin: &InstalledLocalPlugin,
+    input: &LocalSourceInput,
+) -> Result<(), String> {
     if input.id.trim().is_empty() || input.url.trim().is_empty() {
         return Err("indica al menos un nombre y una URL de catálogo".into());
     }
@@ -452,10 +546,19 @@ fn run_local_add_source(plugin: &InstalledLocalPlugin, input: &LocalSourceInput)
     if !input.language_selector.trim().is_empty() {
         cmd.args(["--lang-selector", input.language_selector.trim()]);
     }
-    let output = cmd.output().map_err(|e| format!("no se pudo ejecutar {}: {e}", plugin.manifest.runner.command))?;
+    let output = cmd.output().map_err(|e| {
+        format!(
+            "no se pudo ejecutar {}: {e}",
+            plugin.manifest.runner.command
+        )
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return Err(if stderr.is_empty() { format!("código {}", output.status) } else { stderr });
+        return Err(if stderr.is_empty() {
+            format!("código {}", output.status)
+        } else {
+            stderr
+        });
     }
     Ok(())
 }
@@ -466,7 +569,15 @@ fn run_local_download(
     mut on_progress: impl FnMut(Option<f32>),
 ) -> Result<PathBuf, String> {
     let mut cmd = build_local_command(plugin);
-    cmd.args(["download", "--source", &item.source_id, "--url", &item.url, "--title", &item.title]);
+    cmd.args([
+        "download",
+        "--source",
+        &item.source_id,
+        "--url",
+        &item.url,
+        "--title",
+        &item.title,
+    ]);
     if let Some(system) = item.system.as_deref().filter(|s| !s.is_empty()) {
         cmd.args(["--system", system]);
     }
@@ -478,7 +589,9 @@ fn run_local_download(
     }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    let mut child = cmd.spawn().map_err(|e| format!("no se pudo iniciar el plugin: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("no se pudo iniciar el plugin: {e}"))?;
     let stdout = child.stdout.take().ok_or("sin stdout del plugin")?;
     let stderr = child.stderr.take();
 
@@ -500,8 +613,12 @@ fn run_local_download(
             continue;
         }
         match parse_stream_event(trimmed) {
-            Ok(LocalStreamEvent::Progress { downloaded, total, .. }) => {
-                let fraction = total.filter(|t| *t > 0).map(|t| (downloaded as f32 / t as f32).clamp(0.0, 1.0));
+            Ok(LocalStreamEvent::Progress {
+                downloaded, total, ..
+            }) => {
+                let fraction = total
+                    .filter(|t| *t > 0)
+                    .map(|t| (downloaded as f32 / t as f32).clamp(0.0, 1.0));
                 on_progress(fraction);
             }
             Ok(LocalStreamEvent::Done { path }) => {
@@ -516,7 +633,9 @@ fn run_local_download(
         }
     }
 
-    let status = child.wait().map_err(|e| format!("error esperando al plugin: {e}"))?;
+    let status = child
+        .wait()
+        .map_err(|e| format!("error esperando al plugin: {e}"))?;
     let stderr_text = stderr_handle.join().unwrap_or_default();
 
     if let Some(err) = last_error {
@@ -524,21 +643,33 @@ fn run_local_download(
     }
     if !status.success() {
         let trimmed = stderr_text.trim();
-        return Err(if trimmed.is_empty() { format!("el plugin salió con {status}") } else { trimmed.to_owned() });
+        return Err(if trimmed.is_empty() {
+            format!("el plugin salió con {status}")
+        } else {
+            trimmed.to_owned()
+        });
     }
     done_path.ok_or_else(|| "el plugin terminó sin confirmar la ruta descargada".to_owned())
 }
 
 fn source_and_keys() -> (Option<Source>, Vec<TrustedKey>) {
     let mut keys: Vec<TrustedKey> = registry::OFFICIAL_KEYS.to_vec();
-    let mut source = REGISTRY_URL.map(|base| Source::Http { base: base.trim_end_matches('/').to_owned() });
+    let mut source = REGISTRY_URL.map(|base| Source::Http {
+        base: base.trim_end_matches('/').to_owned(),
+    });
     if cfg!(debug_assertions)
-        && let (Ok(dir), Ok(key)) = (std::env::var("TITANYX_DEV_REGISTRY"), std::env::var("TITANYX_DEV_REGISTRY_KEY"))
+        && let (Ok(dir), Ok(key)) = (
+            std::env::var("TITANYX_DEV_REGISTRY"),
+            std::env::var("TITANYX_DEV_REGISTRY_KEY"),
+        )
         && let Some((id, hex)) = key.split_once(':')
         && let Some(public_key) = unhex32(hex)
     {
         tracing::warn!(%dir, "usando un registro de plugins LOCAL (solo depuración)");
-        keys.push(TrustedKey { id: Box::leak(id.to_owned().into_boxed_str()), public_key });
+        keys.push(TrustedKey {
+            id: Box::leak(id.to_owned().into_boxed_str()),
+            public_key,
+        });
         source = Some(Source::Dir(PathBuf::from(dir)));
     }
     (source, keys)
@@ -579,7 +710,10 @@ impl Worker {
                     Err(_) => Vec::new(),
                 };
                 if !removed.is_empty() {
-                    tracing::warn!(?removed, "plugins retirados por el registro y desinstalados");
+                    tracing::warn!(
+                        ?removed,
+                        "plugins retirados por el registro y desinstalados"
+                    );
                 }
                 self.update(|s| {
                     s.index = match result {
@@ -593,11 +727,18 @@ impl Worker {
                 let key = install_key(&entry.id);
                 let result = self.install(client, &entry).await;
                 self.update(|s| {
-                    s.jobs.insert(key, result.map_or_else(JobState::Failed, |()| JobState::Done));
+                    s.jobs.insert(
+                        key,
+                        result.map_or_else(JobState::Failed, |()| JobState::Done),
+                    );
                     s.installed_changed = true;
                 });
             }
-            Job::DownloadGame { plugin, game, target } => {
+            Job::DownloadGame {
+                plugin,
+                game,
+                target,
+            } => {
                 let key = game_key(&target);
                 let shared = self.shared.clone();
                 let ctx = self.ctx.clone();
@@ -611,7 +752,11 @@ impl Worker {
                     move |progress| {
                         if let Progress::Downloading { done, total } = progress {
                             let fraction = total.filter(|t| *t > 0).map(|t| done as f32 / t as f32);
-                            shared.lock().unwrap_or_else(|e| e.into_inner()).jobs.insert(progress_key.clone(), JobState::Running(fraction));
+                            shared
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .jobs
+                                .insert(progress_key.clone(), JobState::Running(fraction));
                             ctx.request_repaint();
                         }
                     },
@@ -620,7 +765,11 @@ impl Worker {
                 tracing::info!(%plugin, title = %game.title, ok = result.is_ok(), "descarga homebrew");
                 self.update(|s| {
                     let ok = result.is_ok();
-                    s.jobs.insert(key, result.map_or_else(|e| JobState::Failed(e.to_string()), |()| JobState::Done));
+                    s.jobs.insert(
+                        key,
+                        result
+                            .map_or_else(|e| JobState::Failed(e.to_string()), |()| JobState::Done),
+                    );
                     s.games_added |= ok;
                 });
             }
@@ -629,15 +778,22 @@ impl Worker {
 
     async fn load_index(&self, client: &reqwest::Client) -> Result<RegistryIndex, String> {
         let index = self.fetch(client, "index.json", MAX_INDEX_BYTES).await?;
-        let signature = self.fetch(client, "index.json.sig", MAX_SIGNATURE_BYTES).await?;
+        let signature = self
+            .fetch(client, "index.json.sig", MAX_SIGNATURE_BYTES)
+            .await?;
         registry::verify_index(&index, &signature, &self.keys).map_err(|e| e.to_string())
     }
 
     async fn install(&self, client: &reqwest::Client, entry: &IndexEntry) -> Result<(), String> {
         let relative = self.relative_archive(entry)?;
         let bytes = self.fetch(client, &relative, MAX_MANIFEST_BYTES).await?;
-        let current: semver::Version = env!("CARGO_PKG_VERSION").parse().map_err(|_| "versión propia inválida")?;
-        self.store.install(entry, &bytes, &current).map(|_| ()).map_err(|e| e.to_string())
+        let current: semver::Version = env!("CARGO_PKG_VERSION")
+            .parse()
+            .map_err(|_| "versión propia inválida")?;
+        self.store
+            .install(entry, &bytes, &current)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     /// El índice va firmado, pero además solo se aceptan plugins alojados en
@@ -657,17 +813,35 @@ impl Worker {
         Ok(format!("plugins/{file}"))
     }
 
-    async fn fetch(&self, client: &reqwest::Client, relative: &str, max: usize) -> Result<Vec<u8>, String> {
+    async fn fetch(
+        &self,
+        client: &reqwest::Client,
+        relative: &str,
+        max: usize,
+    ) -> Result<Vec<u8>, String> {
         match &self.source {
             None => Err("registro no configurado".into()),
             Some(Source::Dir(dir)) => {
-                let bytes = tokio::fs::read(dir.join(relative)).await.map_err(|e| format!("{relative}: {e}"))?;
-                if bytes.len() > max { Err(format!("{relative}: demasiado grande")) } else { Ok(bytes) }
+                let bytes = tokio::fs::read(dir.join(relative))
+                    .await
+                    .map_err(|e| format!("{relative}: {e}"))?;
+                if bytes.len() > max {
+                    Err(format!("{relative}: demasiado grande"))
+                } else {
+                    Ok(bytes)
+                }
             }
             Some(Source::Http { base }) => {
-                let response = client.get(format!("{base}/{relative}")).send().await.map_err(|e| e.to_string())?;
+                let response = client
+                    .get(format!("{base}/{relative}"))
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
                 if !response.status().is_success() {
-                    return Err(format!("{relative}: el registro respondió {}", response.status()));
+                    return Err(format!(
+                        "{relative}: el registro respondió {}",
+                        response.status()
+                    ));
                 }
                 let mut bytes = Vec::new();
                 let mut body = response.bytes_stream();

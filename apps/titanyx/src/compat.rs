@@ -61,37 +61,48 @@ impl CompatService {
 
         let cache_w = Arc::clone(&cache);
         let pending_w = Arc::clone(&pending);
-        std::thread::Builder::new().name("compat-lookup".into()).spawn(move || {
-            let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-                return;
-            };
-            let Ok(client) = titanyx_installer::http_client() else {
-                return;
-            };
-            rt.block_on(async move {
-                while let Some((system, serial)) = rx.recv().await {
-                    let key = cache_key(system, &serial);
-                    let tier = lookup_remote(&client, system, &serial).await;
-                    if let Some(tier) = tier {
-                        let info = CompatInfo { tier, checked_at: unix_now() };
-                        let snapshot = {
-                            let mut guard = cache_w.lock().unwrap_or_else(|e| e.into_inner());
-                            guard.insert(key.clone(), info);
-                            guard.clone()
-                        };
-                        if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
-                            let _ = std::fs::write(&cache_path, json);
+        std::thread::Builder::new()
+            .name("compat-lookup".into())
+            .spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                let Ok(client) = titanyx_installer::http_client() else {
+                    return;
+                };
+                rt.block_on(async move {
+                    while let Some((system, serial)) = rx.recv().await {
+                        let key = cache_key(system, &serial);
+                        let tier = lookup_remote(&client, system, &serial).await;
+                        if let Some(tier) = tier {
+                            let info = CompatInfo {
+                                tier,
+                                checked_at: unix_now(),
+                            };
+                            let snapshot = {
+                                let mut guard = cache_w.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.insert(key.clone(), info);
+                                guard.clone()
+                            };
+                            if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
+                                let _ = std::fs::write(&cache_path, json);
+                            }
+                            ctx.request_repaint();
                         }
-                        ctx.request_repaint();
+                        pending_w
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&key);
+                        if system == System::Ps4 {
+                            // Respetar cuota de búsqueda de GitHub API sin autenticar.
+                            tokio::time::sleep(Duration::from_millis(1600)).await;
+                        }
                     }
-                    pending_w.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-                    if system == System::Ps4 {
-                        // Respetar cuota de búsqueda de GitHub API sin autenticar.
-                        tokio::time::sleep(Duration::from_millis(1600)).await;
-                    }
-                }
-            });
-        })?;
+                });
+            })?;
 
         Ok(Self { cache, pending, tx })
     }
@@ -133,7 +144,11 @@ fn normalize_serial(raw: &str) -> Option<String> {
     (clean.len() >= 9).then_some(clean)
 }
 
-async fn lookup_remote(client: &reqwest::Client, system: System, serial: &str) -> Option<CompatTier> {
+async fn lookup_remote(
+    client: &reqwest::Client,
+    system: System,
+    serial: &str,
+) -> Option<CompatTier> {
     match system {
         System::Ps3 => lookup_rpcs3(client, serial).await,
         System::Ps4 => lookup_shadps4(client, serial).await,
@@ -196,5 +211,7 @@ async fn lookup_shadps4(client: &reqwest::Client, serial: &str) -> Option<Compat
 }
 
 fn unix_now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }

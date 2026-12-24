@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use titanyx_ipc::{FromRunner, ToRunner};
 use crossbeam_channel::Receiver;
 use interprocess::local_socket::{Stream, prelude::*};
+use titanyx_ipc::{FromRunner, ToRunner};
 
 /// Canal de control con el launcher. Un hilo lee del socket y reenvía al
 /// bucle principal por un canal: el bucle nunca se bloquea en E/S.

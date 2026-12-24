@@ -2,9 +2,9 @@
 //! a la bóveda interna de Titanyx para que nunca dependan de la carpeta Descargas),
 //! filtrado rápido por consola/título y eliminación segura sin exponer rutas.
 
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use titanyx_launcher::{System, detect::clean_display_title};
 use titanyx_library::GameEntry;
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use super::home::system_title;
 use super::system::{format_bytes, game_format_label};
@@ -503,7 +503,9 @@ fn row_btn(
     id: egui::Id,
 ) -> bool {
     let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let radius = (rect.height() / 2.0) as u8;
     match kind {
         PillKind::Primary => {
@@ -514,26 +516,81 @@ fn row_btn(
                 theme::lerp_color(theme::accent(), Color32::WHITE, 0.12 * hover),
                 theme::accent_deep(),
             );
-            painter.text(rect.center(), Align2::CENTER_CENTER, label, font(13.5), theme::bg());
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(13.5),
+                theme::bg(),
+            );
         }
         PillKind::Secondary => {
-            painter.rect_filled(rect, radius, theme::lerp_color(theme::bg(), theme::surface_hi(), hover));
-            painter.rect_stroke(rect, radius, Stroke::new(1.0, theme::accent().gamma_multiply(0.55)), egui::StrokeKind::Inside);
-            painter.text(rect.center(), Align2::CENTER_CENTER, label, font(13.5), theme::text());
+            painter.rect_filled(
+                rect,
+                radius,
+                theme::lerp_color(theme::bg(), theme::surface_hi(), hover),
+            );
+            painter.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, theme::accent().gamma_multiply(0.55)),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(13.5),
+                theme::text(),
+            );
         }
         PillKind::Quiet => {
-            painter.rect_filled(rect, radius, theme::lerp_color(theme::bg(), theme::surface_hi(), hover));
-            painter.rect_stroke(rect, radius, Stroke::new(1.0, theme::line()), egui::StrokeKind::Inside);
-            painter.text(rect.center(), Align2::CENTER_CENTER, label, font(13.5), theme::muted());
+            painter.rect_filled(
+                rect,
+                radius,
+                theme::lerp_color(theme::bg(), theme::surface_hi(), hover),
+            );
+            painter.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, theme::line()),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(13.5),
+                theme::muted(),
+            );
         }
         PillKind::Danger => {
-            painter.rect_filled(rect, radius, theme::lerp_color(theme::DANGER, Color32::WHITE, 0.14 * hover));
-            painter.text(rect.center(), Align2::CENTER_CENTER, label, font(13.5), Color32::WHITE);
+            painter.rect_filled(
+                rect,
+                radius,
+                theme::lerp_color(theme::DANGER, Color32::WHITE, 0.14 * hover),
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font(13.5),
+                Color32::WHITE,
+            );
         }
         PillKind::DangerOutline => {
-            painter.rect_filled(rect, radius, theme::lerp_color(theme::bg(), theme::surface_hi(), hover));
+            painter.rect_filled(
+                rect,
+                radius,
+                theme::lerp_color(theme::bg(), theme::surface_hi(), hover),
+            );
             let border = theme::lerp_color(theme::line(), theme::DANGER, 0.65 * hover);
-            painter.rect_stroke(rect, radius, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, border),
+                egui::StrokeKind::Inside,
+            );
             let txt = theme::lerp_color(theme::muted(), theme::DANGER, 0.75 * hover);
             painter.text(rect.center(), Align2::CENTER_CENTER, label, font(13.0), txt);
         }
@@ -549,20 +606,64 @@ fn row_btn(
     resp.clicked()
 }
 
-fn filter_chip(ui: &mut egui::Ui, label: &str, active: bool, focused: bool, tint: Option<Color32>) -> bool {
+fn filter_chip(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    focused: bool,
+    tint: Option<Color32>,
+) -> bool {
     let w = (label.chars().count() as f32 * 7.8 + 24.0).max(62.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 28.0), Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let p = ui.painter();
     let accent = tint.unwrap_or_else(theme::accent);
     if active {
         p.rect_filled(rect, 14, accent.gamma_multiply(0.26));
-        p.rect_stroke(rect, 14, Stroke::new(if focused { 2.0 } else { 1.2 }, if focused { Color32::WHITE } else { accent }), egui::StrokeKind::Inside);
-        p.text(rect.center(), Align2::CENTER_CENTER, label, font(12.5), theme::text());
+        p.rect_stroke(
+            rect,
+            14,
+            Stroke::new(
+                if focused { 2.0 } else { 1.2 },
+                if focused { Color32::WHITE } else { accent },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font(12.5),
+            theme::text(),
+        );
     } else {
-        p.rect_filled(rect, 14, theme::lerp_color(theme::bg(), theme::surface_hi(), hover));
-        p.rect_stroke(rect, 14, Stroke::new(if focused { 2.0 } else { 1.0 }, if focused { theme::accent() } else { theme::line() }), egui::StrokeKind::Inside);
-        p.text(rect.center(), Align2::CENTER_CENTER, label, font(12.5), theme::muted());
+        p.rect_filled(
+            rect,
+            14,
+            theme::lerp_color(theme::bg(), theme::surface_hi(), hover),
+        );
+        p.rect_stroke(
+            rect,
+            14,
+            Stroke::new(
+                if focused { 2.0 } else { 1.0 },
+                if focused {
+                    theme::accent()
+                } else {
+                    theme::line()
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font(12.5),
+            theme::muted(),
+        );
     }
     resp.clicked()
 }

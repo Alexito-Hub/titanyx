@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use titanyx_installer::{InstallDirs, Package, Progress};
 use eframe::egui;
+use titanyx_installer::{InstallDirs, Package, Progress};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InstallState {
@@ -31,51 +31,63 @@ impl Installs {
         let states: Arc<Mutex<HashMap<Package, InstallState>>> = Arc::default();
         let (requests, mut inbox) = tokio::sync::mpsc::unbounded_channel::<Package>();
         let worker_states = states.clone();
-        std::thread::Builder::new().name("installs".into()).spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                Ok(runtime) => runtime,
-                Err(error) => return tracing::error!(%error, "sin runtime para instalaciones"),
-            };
-            runtime.block_on(async move {
-                let client = match titanyx_installer::http_client() {
-                    Ok(client) => client,
-                    Err(error) => return tracing::error!(%error, "sin cliente HTTP"),
+        std::thread::Builder::new()
+            .name("installs".into())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => return tracing::error!(%error, "sin runtime para instalaciones"),
                 };
-                // Secuencial: una descarga a la vez usa poca RAM y no satura la red.
-                while let Some(package) = inbox.recv().await {
-                    let set = |state: InstallState| {
-                        worker_states.lock().unwrap_or_else(|e| e.into_inner()).insert(package, state);
+                runtime.block_on(async move {
+                    let client = match titanyx_installer::http_client() {
+                        Ok(client) => client,
+                        Err(error) => return tracing::error!(%error, "sin cliente HTTP"),
                     };
-                    let mut last_repaint = Instant::now() - Duration::from_secs(1);
-                    let result = titanyx_installer::install(package, &dirs, &client, |progress| {
-                        set(InstallState::Running(progress));
-                        if last_repaint.elapsed() > Duration::from_millis(100) {
-                            ctx.request_repaint();
-                            last_repaint = Instant::now();
+                    // Secuencial: una descarga a la vez usa poca RAM y no satura la red.
+                    while let Some(package) = inbox.recv().await {
+                        let set = |state: InstallState| {
+                            worker_states
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(package, state);
+                        };
+                        let mut last_repaint = Instant::now() - Duration::from_secs(1);
+                        let result =
+                            titanyx_installer::install(package, &dirs, &client, |progress| {
+                                set(InstallState::Running(progress));
+                                if last_repaint.elapsed() > Duration::from_millis(100) {
+                                    ctx.request_repaint();
+                                    last_repaint = Instant::now();
+                                }
+                            })
+                            .await;
+                        match result {
+                            Ok(path) => {
+                                tracing::info!(?package, path = %path.display(), "instalado");
+                                set(InstallState::Done(path));
+                            }
+                            Err(error) => {
+                                tracing::warn!(?package, %error, "instalación fallida");
+                                set(InstallState::Failed(error.to_string()));
+                            }
                         }
-                    })
-                    .await;
-                    match result {
-                        Ok(path) => {
-                            tracing::info!(?package, path = %path.display(), "instalado");
-                            set(InstallState::Done(path));
-                        }
-                        Err(error) => {
-                            tracing::warn!(?package, %error, "instalación fallida");
-                            set(InstallState::Failed(error.to_string()));
-                        }
+                        ctx.request_repaint();
                     }
-                    ctx.request_repaint();
-                }
-            });
-        })?;
+                });
+            })?;
         Ok(Self { states, requests })
     }
 
     /// Pide la instalación si no está ya en marcha.
     pub fn request(&self, package: Package) {
         let mut states = self.states.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(states.get(&package), Some(InstallState::Queued | InstallState::Running(_))) {
+        if matches!(
+            states.get(&package),
+            Some(InstallState::Queued | InstallState::Running(_))
+        ) {
             return;
         }
         states.insert(package, InstallState::Queued);
@@ -83,7 +95,11 @@ impl Installs {
     }
 
     pub fn state(&self, package: Package) -> Option<InstallState> {
-        self.states.lock().unwrap_or_else(|e| e.into_inner()).get(&package).cloned()
+        self.states
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&package)
+            .cloned()
     }
 
     pub fn busy(&self) -> bool {

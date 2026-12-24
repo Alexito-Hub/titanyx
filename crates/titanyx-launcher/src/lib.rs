@@ -1,31 +1,25 @@
-//! Decide *cómo* se ejecuta cada sistema y gestiona la sesión de juego.
+//! Qué núcleo libretro ejecuta cada sistema y cómo se lanza una partida.
 //!
-//! Modelo híbrido:
-//! - **libretro** (render por software) en `titanyx-runner`: Arcade, NES,
-//!   SNES, GBA y PS1.
-//! - **standalone** como proceso hijo: PCSX2 (PS2), Dolphin (GameCube/Wii),
-//!   RPCS3 (PS3) y shadPS4 (PS4). Son los proyectos de referencia de esos
-//!   sistemas y gestionan su propio render por GPU.
+//! Todas las consolas corren en `titanyx-runner`, un proceso por partida, sin
+//! ventanas ajenas: los núcleos dibujan por CPU o por OpenGL y la imagen llega
+//! a la interfaz por memoria compartida.
 
 pub mod arcade;
-pub mod config;
-pub mod controllers;
 pub mod detect;
-pub mod pcsx2;
-pub mod rpcs3;
+pub mod options;
+pub mod ps2;
+pub mod ps3;
+pub mod ps4;
 mod session;
-pub mod shadps4;
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-pub use titanyx_installer::{InstallDirs, Package, core_filename};
-pub use config::{EmulatorsConfig, StandaloneConfig};
 pub use session::{
     GameSession, LaunchError, LaunchOptions, RunnerLaunch, SessionEvent, launch, launch_runner,
-    launch_with_config, launch_with_options,
 };
+pub use titanyx_installer::{InstallDirs, Package, core_filename};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -56,31 +50,54 @@ impl System {
         System::Ps4,
     ];
 
-    pub fn backend(self) -> Backend {
-        use Backend::{Libretro, Standalone};
+    /// Nombre base del núcleo (`<core>_libretro.<dll|so|dylib>`).
+    pub fn core(self) -> &'static str {
         match self {
-            System::Arcade => Libretro { core: "fbneo" },
-            System::Nes => Libretro { core: "mesen" },
-            System::Snes => Libretro { core: "snes9x" },
-            System::GameBoyAdvance => Libretro { core: "mgba" },
+            System::Arcade => "fbneo",
+            System::Nes => "mesen",
+            System::Snes => "snes9x",
+            System::GameBoyAdvance => "mgba",
             // pcsx_rearmed trae BIOS HLE: PS1 funciona sin BIOS de Sony.
-            System::Ps1 => Libretro { core: "pcsx_rearmed" },
-            System::Ps2 => Standalone(Emulator::Pcsx2),
-            System::GameCube | System::Wii => Standalone(Emulator::Dolphin),
-            System::Ps3 => Standalone(Emulator::Rpcs3),
-            System::Ps4 => Standalone(Emulator::ShadPs4),
+            System::Ps1 => "pcsx_rearmed",
+            System::Ps2 => "pcsx2",
+            System::GameCube | System::Wii => "dolphin",
+            System::Ps3 => "rpcs3",
+            System::Ps4 => "shadps4",
+        }
+    }
+
+    /// Los núcleos 3D guardan BIOS, tarjetas de memoria y juegos instalados en
+    /// una carpeta propia dentro de `emulators/`; el resto usa `system/`.
+    fn uses_emulators_dir(self) -> bool {
+        matches!(
+            self,
+            System::Ps2 | System::GameCube | System::Wii | System::Ps3 | System::Ps4
+        )
+    }
+
+    /// ¿Se puede guardar y retomar la partida en cualquier punto?
+    pub fn has_save_states(self) -> bool {
+        !matches!(self, System::Ps3 | System::Ps4)
+    }
+
+    /// Mando que hay que conectar a la consola (`RETRO_DEVICE_*`). `None` = el
+    /// que traiga el núcleo.
+    pub fn port_device(self) -> Option<u32> {
+        const JOYPAD: u32 = 1;
+        match self {
+            // `pcsx_rearmed` arranca con el mando digital original, sin
+            // sticks: se le pide un DualShock (subclase 1 de `ANALOG`).
+            System::Ps1 => Some((2 << 8) | 5),
+            // Dolphin no conecta ningún mando si no se le dice.
+            System::GameCube => Some(JOYPAD),
+            System::Wii => Some(WiiController::default().device()),
+            _ => None,
         }
     }
 
     /// Lo que Titanyx instala automáticamente para este sistema.
     pub fn package(self) -> Package {
-        match self.backend() {
-            Backend::Libretro { core } => Package::LibretroCore(core),
-            Backend::Standalone(Emulator::Pcsx2) => Package::Pcsx2,
-            Backend::Standalone(Emulator::Dolphin) => Package::Dolphin,
-            Backend::Standalone(Emulator::Rpcs3) => Package::Rpcs3,
-            Backend::Standalone(Emulator::ShadPs4) => Package::ShadPs4,
-        }
+        Package::LibretroCore(self.core())
     }
 
     /// Paquetes adicionales útiles que se descargan en segundo plano (motores Arcade extra, DATs, firmware PS3).
@@ -99,11 +116,15 @@ impl System {
     /// Lo que el usuario debe aportar y Titanyx no puede (ni debe) descargar.
     pub fn user_requirement(self) -> Option<&'static str> {
         match self {
-            System::Ps2 => Some("PCSX2 necesita la BIOS de tu PS2: Titanyx te pedirá el archivo la primera vez y guardará una copia."),
+            System::Ps2 => Some(
+                "PS2 necesita la BIOS de tu consola: Titanyx te pedirá el archivo la primera vez y guardará una copia.",
+            ),
             System::Ps3 => Some(
                 "Titanyx descarga automáticamente el firmware oficial de PS3 desde Sony. Para juegos digitales (.pkg) de pago aporta tu licencia (.rap).",
             ),
-            System::Ps4 => Some("shadPS4 es experimental: muchos juegos aún no funcionan. Los juegos deben estar en carpeta (CUSAxxxxx con eboot.bin y sce_sys/param.sfo)."),
+            System::Ps4 => Some(
+                "PS4 es experimental: muchos juegos aún no funcionan. Los juegos deben estar en carpeta (CUSAxxxxx con eboot.bin y sce_sys/param.sfo).",
+            ),
             _ => None,
         }
     }
@@ -161,23 +182,60 @@ impl System {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backend {
-    /// Nombre base del núcleo (`<core>_libretro.<dll|so|dylib>`).
-    Libretro { core: &'static str },
-    Standalone(Emulator),
+/// Mando que se conecta a la Wii: cada juego pide uno distinto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WiiController {
+    #[default]
+    Nunchuk,
+    Sideways,
+    Upright,
+    Classic,
+    GameCube,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Emulator {
-    Pcsx2,
-    Dolphin,
-    Rpcs3,
-    ShadPs4,
-}
+impl WiiController {
+    pub const ALL: [Self; 5] = [
+        Self::Nunchuk,
+        Self::Sideways,
+        Self::Upright,
+        Self::Classic,
+        Self::GameCube,
+    ];
 
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nunchuk => "Mando + Nunchuk",
+            Self::Sideways => "Mando horizontal",
+            Self::Upright => "Mando vertical",
+            Self::Classic => "Mando clásico",
+            Self::GameCube => "Mando de GameCube",
+        }
+    }
+
+    /// Subclases de `RETRO_DEVICE_JOYPAD` que define el núcleo de Dolphin.
+    pub fn device(self) -> u32 {
+        const JOYPAD: u32 = 1;
+        match self {
+            Self::Upright => JOYPAD,
+            Self::Sideways => (2 << 8) | JOYPAD,
+            Self::Nunchuk => (3 << 8) | JOYPAD,
+            Self::Classic => (4 << 8) | JOYPAD,
+            Self::GameCube => (6 << 8) | JOYPAD,
+        }
+    }
+}
 
 impl Paths {
+    /// Carpeta «system» que recibe el núcleo.
+    pub fn core_system_dir(&self, system: System) -> &std::path::Path {
+        if system.uses_emulators_dir() {
+            &self.emulators_dir
+        } else {
+            &self.system_dir
+        }
+    }
+
     pub fn install_dirs(&self) -> InstallDirs {
         InstallDirs {
             cores: self.cores_dir.clone(),
@@ -191,7 +249,7 @@ impl Paths {
 pub struct Paths {
     pub runner_exe: PathBuf,
     pub cores_dir: PathBuf,
-    /// Emuladores instalados por Titanyx (`<emulators>/<nombre>/...`).
+    /// Datos de las consolas 3D (`<emulators>/pcsx2`, `dolphin-emu`, `rpcs3`…).
     pub emulators_dir: PathBuf,
     pub system_dir: PathBuf,
     pub saves_dir: PathBuf,

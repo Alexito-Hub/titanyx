@@ -21,12 +21,17 @@ pub struct Heartbeat {
 
 impl Heartbeat {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { start: Instant::now(), last_beat_ms: AtomicU64::new(0), idle: AtomicBool::new(false) })
+        Arc::new(Self {
+            start: Instant::now(),
+            last_beat_ms: AtomicU64::new(0),
+            idle: AtomicBool::new(false),
+        })
     }
 
     /// Llamar tras cada frame completado.
     pub fn beat(&self) {
-        self.last_beat_ms.store(self.start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        self.last_beat_ms
+            .store(self.start.elapsed().as_millis() as u64, Ordering::Relaxed);
     }
 
     pub fn set_idle(&self, idle: bool) {

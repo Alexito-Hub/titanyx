@@ -96,7 +96,10 @@ impl ArcadeEngine {
             ],
             Self::Auto => &[],
         };
-        pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
+        pairs
+            .iter()
+            .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+            .collect()
     }
 }
 
@@ -157,7 +160,11 @@ impl ArcadeDatIndex {
         std::fs::rename(tmp, dst)
     }
 
-    pub fn build_from_raw(fbneo_xml: Option<&str>, mame2003_xml: Option<&str>, mame_dat: Option<&str>) -> Self {
+    pub fn build_from_raw(
+        fbneo_xml: Option<&str>,
+        mame2003_xml: Option<&str>,
+        mame_dat: Option<&str>,
+    ) -> Self {
         Self {
             fbneo: fbneo_xml.map(parse_xml_dat).unwrap_or_default(),
             mame2003_plus: mame2003_xml.map(parse_xml_dat).unwrap_or_default(),
@@ -219,7 +226,11 @@ pub fn audit_romset(
         .map(|s| s.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     let rom_dir = rom_path.parent().unwrap_or_else(|| Path::new("."));
-    let zip_crcs = if rom_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+    let zip_crcs = if rom_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+    {
         inspect_zip_crcs(rom_path)
     } else {
         None
@@ -234,7 +245,10 @@ pub fn audit_romset(
     if let Some(index) = dat {
         let mut combined_crcs = zip_crcs.clone().unwrap_or_default();
 
-        for (engine, map) in [(ArcadeEngine::Fbneo, &index.fbneo), (ArcadeEngine::Mame2003Plus, &index.mame2003_plus)] {
+        for (engine, map) in [
+            (ArcadeEngine::Fbneo, &index.fbneo),
+            (ArcadeEngine::Mame2003Plus, &index.mame2003_plus),
+        ] {
             let Some(entry) = map.get(&stem) else {
                 continue;
             };
@@ -256,7 +270,10 @@ pub fn audit_romset(
                     missing_parent = Some(parent.clone());
                 }
             }
-            let bios_name = entry.romof.as_deref().filter(|r| !entry.cloneof.as_deref().is_some_and(|c| c == *r));
+            let bios_name = entry
+                .romof
+                .as_deref()
+                .filter(|r| !entry.cloneof.as_deref().is_some_and(|c| c == *r));
             if let Some(bios) = bios_name
                 && bios != stem
             {
@@ -288,7 +305,14 @@ pub fn audit_romset(
             };
 
             let score = match &status {
-                AuditStatus::Ready => 10_000 + if engine == ArcadeEngine::Fbneo { 100 } else { 0 },
+                AuditStatus::Ready => {
+                    10_000
+                        + if engine == ArcadeEngine::Fbneo {
+                            100
+                        } else {
+                            0
+                        }
+                }
                 AuditStatus::MissingBios(_) => 4_000 + matched as i32,
                 AuditStatus::MissingParent(_) => 3_500 + matched as i32,
                 AuditStatus::Incomplete { matched, total } => {
@@ -328,10 +352,19 @@ pub fn audit_romset(
         best_status = check_known_bios_need(&stem, rom_dir, system_dir, zip_crcs.as_ref());
     }
 
-    let chosen = if preferred == ArcadeEngine::Auto { best_engine } else { preferred };
+    let chosen = if preferred == ArcadeEngine::Auto {
+        best_engine
+    } else {
+        preferred
+    };
     let mut fallback_order = Vec::with_capacity(3);
     fallback_order.push(chosen);
-    for candidate in [best_engine, ArcadeEngine::Fbneo, ArcadeEngine::Mame2003Plus, ArcadeEngine::Mame] {
+    for candidate in [
+        best_engine,
+        ArcadeEngine::Fbneo,
+        ArcadeEngine::Mame2003Plus,
+        ArcadeEngine::Mame,
+    ] {
         if candidate != ArcadeEngine::Auto && !fallback_order.contains(&candidate) {
             fallback_order.push(candidate);
         }
@@ -342,10 +375,16 @@ pub fn audit_romset(
         AuditStatus::MissingBios(b) => format!("Falta BIOS {b}.zip en Sistema/Arcade"),
         AuditStatus::MissingParent(p) => format!("Este clon necesita el romset padre {p}.zip"),
         AuditStatus::Incomplete { matched, total } => {
-            format!("Romset parcial ({matched}/{total} chips para {}) — prueba cambiar de motor", best_engine.label())
+            format!(
+                "Romset parcial ({matched}/{total} chips para {}) — prueba cambiar de motor",
+                best_engine.label()
+            )
         }
         AuditStatus::UnknownRomset => {
-            format!("Romset no reconocido en caché · probando {}", chosen.label())
+            format!(
+                "Romset no reconocido en caché · probando {}",
+                chosen.label()
+            )
         }
     };
 
@@ -360,7 +399,12 @@ pub fn audit_romset(
 
 fn find_support_zip_crcs(name: &str, rom_dir: &Path, system_dir: &Path) -> Option<HashSet<u32>> {
     let fname = format!("{name}.zip");
-    for base in [rom_dir.to_path_buf(), system_dir.to_path_buf(), system_dir.join("fbneo"), system_dir.join("mame")] {
+    for base in [
+        rom_dir.to_path_buf(),
+        system_dir.to_path_buf(),
+        system_dir.join("fbneo"),
+        system_dir.join("mame"),
+    ] {
         let candidate = base.join(&fname);
         if candidate.is_file()
             && let Some(crcs) = inspect_zip_crcs(&candidate)
@@ -397,7 +441,11 @@ fn check_known_bios_need(
         if !merged && find_support_zip_crcs("neogeo", rom_dir, system_dir).is_none() {
             return AuditStatus::MissingBios("neogeo".into());
         }
-    } else if stem.starts_with("kov") || stem.starts_with("ddp2") || stem.starts_with("martmast") || stem.starts_with("orlegend") {
+    } else if stem.starts_with("kov")
+        || stem.starts_with("ddp2")
+        || stem.starts_with("martmast")
+        || stem.starts_with("orlegend")
+    {
         if find_support_zip_crcs("pgm", rom_dir, system_dir).is_none() {
             return AuditStatus::MissingBios("pgm".into());
         }
@@ -504,7 +552,10 @@ fn parse_clrmame_titles(text: &str) -> HashMap<String, String> {
             }
             in_game = false;
         } else if in_game && line.starts_with("name \"") {
-            if let Some(v) = line.strip_prefix("name \"").and_then(|s| s.strip_suffix('"')) {
+            if let Some(v) = line
+                .strip_prefix("name \"")
+                .and_then(|s| s.strip_suffix('"'))
+            {
                 desc = v.to_owned();
             }
         } else if in_game && line.starts_with("rom (") {
@@ -585,9 +636,11 @@ mod tests {
   </game>
 </mame>"#
         );
-        let mame_dat = "game (\n\tname \"Tekken 3\"\n\trom ( name tekken3.zip size 100 crc 12345678 )\n)\n";
+        let mame_dat =
+            "game (\n\tname \"Tekken 3\"\n\trom ( name tekken3.zip size 100 crc 12345678 )\n)\n";
 
-        let index = ArcadeDatIndex::build_from_raw(Some(fbneo_xml), Some(&mame2003_xml), Some(mame_dat));
+        let index =
+            ArcadeDatIndex::build_from_raw(Some(fbneo_xml), Some(&mame2003_xml), Some(mame_dat));
         assert_eq!(index.lookup_title("tekken3"), Some("Tekken 3"));
 
         let audit = audit_romset(&rom_zip, &tmp, Some(&index), ArcadeEngine::Auto);
@@ -604,7 +657,8 @@ mod tests {
         let clone_zip = tmp.join("mslug3h.zip");
         let clone_crcs = write_fake_zip(&clone_zip, &[("256-m1h.m1", b"CLONE")]);
         let parent_data = b"PARENT";
-        let parent_crcs = write_fake_zip(&tmp.join("mslug3.tmp.zip"), &[("256-p1.p1", parent_data)]);
+        let parent_crcs =
+            write_fake_zip(&tmp.join("mslug3.tmp.zip"), &[("256-p1.p1", parent_data)]);
         let clone_xml = format!(
             r#"
 <datafile>
@@ -617,8 +671,7 @@ mod tests {
     <rom name="256-m1h.m1" size="5" crc="{:08x}"/>
   </game>
 </datafile>"#,
-            parent_crcs[0],
-            clone_crcs[0]
+            parent_crcs[0], clone_crcs[0]
         );
         let _ = std::fs::remove_file(tmp.join("mslug3.tmp.zip"));
         let clone_idx = ArcadeDatIndex::build_from_raw(Some(&clone_xml), None, None);

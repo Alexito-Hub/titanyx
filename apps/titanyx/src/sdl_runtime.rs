@@ -20,18 +20,25 @@ pub fn prepare() {
         fn SetDllDirectoryW(path: *const u16) -> i32;
     }
 
-    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
         && exe_dir.join("SDL3.dll").is_file()
     {
         return;
     }
-    let Some(dirs) = directories::ProjectDirs::from("dev", "Auralix", "Titanyx") else { return };
+    let Some(dirs) = directories::ProjectDirs::from("dev", "Auralix", "Titanyx") else {
+        return;
+    };
     // La huella del contenido separa versiones: actualizar Titanyx nunca
     // reutiliza una DLL antigua ni pisa la que usa otra copia abierta.
-    let fingerprint = EMBEDDED_SDL3
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3));
-    let dir = dirs.data_local_dir().join("runtime").join(format!("sdl3-{fingerprint:016x}"));
+    let fingerprint = EMBEDDED_SDL3.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    let dir = dirs
+        .data_local_dir()
+        .join("runtime")
+        .join(format!("sdl3-{fingerprint:016x}"));
     let dll = dir.join("SDL3.dll");
     let up_to_date = std::fs::metadata(&dll).is_ok_and(|m| m.len() == EMBEDDED_SDL3.len() as u64);
     if !up_to_date {
@@ -48,7 +55,11 @@ pub fn prepare() {
             }
         }
     }
-    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     // SAFETY: cadena UTF-16 terminada en nulo que vive durante la llamada.
     unsafe { SetDllDirectoryW(wide.as_ptr()) };
 }

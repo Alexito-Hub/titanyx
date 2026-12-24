@@ -17,6 +17,7 @@ titanyx-libretro.workspace = true
 titanyx-input.workspace = true
 titanyx-ipc.workspace = true
 sdl3.workspace = true
+glow.workspace = true
 interprocess.workspace = true
 crossbeam-channel.workspace = true
 anyhow.workspace = true

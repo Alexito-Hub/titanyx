@@ -1,7 +1,7 @@
 # Traspaso: estado de Titanyx y tareas pendientes
 
-Fecha: 2026-12-09. Lee antes [AGENTS.md](../AGENTS.md), que tiene las reglas y
-los comandos.
+Actualizado el 24 de diciembre de 2026. Los comandos de compilación y publicación
+están en el [README](../README.md).
 
 ## 1. Entorno de desarrollo
 
@@ -12,8 +12,8 @@ los comandos.
 | C/C++ | Visual Studio 2022/18 (MSVC); **sin CMake** |
 | SDL3 | 3.4.22 precompilado en `vendor/SDL3/lib/x64` (`scripts/setup-sdl3.ps1`) |
 | Node | 22 (solo para `npx wrangler@4`) |
-| Datos del usuario | `%APPDATA%\Auralix\Titanyx\data\`: `library.sqlite`, `emulators.toml`, `settings.toml`, `cores/`, `emulators/`, `plugins/`, `homebrew/`, `saves/`, `media/` |
-| Repositorio | [github.com/Alexito-Hub/auralix-emulators](https://github.com/Alexito-Hub/auralix-emulators) (**privado**), rama `main`. `.gitattributes` fija LF (CRLF en `.ps1`). No confundir con `Alexito-Hub/titanyx`, que es otro proyecto |
+| Datos del usuario | `%APPDATA%\Auralix\Titanyx\data\`: `library.sqlite`, `settings.toml`, `controls.toml`, `cores/`, `emulators/`, `plugins/`, `homebrew/`, `saves/`, `media/` |
+| Repositorio | [Alexito-Hub/titanyx](https://github.com/Alexito-Hub/titanyx) (público), rama `main`. `.gitattributes` fija LF (CRLF en `.ps1`). |
 
 ## 2. Qué funciona (y cómo se ha verificado)
 
@@ -25,10 +25,8 @@ los comandos.
 | IPC launcher ⇄ runner | ✅ | Test `runner_ipc` (procesos reales) |
 | Catálogo: carpetas, escaneo incremental, barrido, migración v0→v1 | ✅ | Tests y prueba con la app real |
 | Detección de sistema (extensión, cabeceras de disco, PS3/PS4, CHD, RVZ, `.cue`) | ✅ | 7 tests con imágenes sintéticas |
-| Instalador: núcleos y PCSX2 | ✅ | Instalación real (`real_install`), SHA-256 de GitHub, `.7z`, modo portable |
-| Instalador: Dolphin, RPCS3, shadPS4 | ⚠️ | Solo se comprobó que sus URLs oficiales existen; **no se han instalado de verdad** |
-| Lanzamiento standalone y vigilancia del proceso | ⚠️ | Código y configuración listos; **no se ha probado con un emulador y un juego reales** |
-| Mandos para PCSX2 (`PCSX2.ini`) | ⚠️ | Tests de la transformación del INI; **los nombres de los bindings SDL no están contrastados con PCSX2 2.x** |
+| Instalador: núcleos y archivos de apoyo | ✅ | Instalación real (`real_install`) y desde la app |
+| PS2, GameCube/Wii, PS3 y PS4 como núcleos | Ver §11 | Ver §11 |
 | Interfaz: barra de título, escenario de consolas, fila de juegos, Biblioteca, Plugins | ✅ | Capturas revisadas con `capture-window.ps1` |
 | Navegación con teclado | ✅ | Registro con `RUST_LOG=titanyx=debug` |
 | Navegación con mando en el launcher | ⚠️ | Funciona, pero se observaron pulsaciones que no envió nadie (ver §3) |
@@ -36,8 +34,9 @@ los comandos.
 | Registro en Cloudflare | ✅ Desplegado | `curl` a las rutas; la app lee el índice real |
 | Catálogos homebrew (descarga verificada) | ⚠️ | El mecanismo está probado, pero **no hay ningún catálogo publicado** |
 
-Tests: `cargo test --workspace` da 30 que pasan, 0 que fallan y 3 ignorados
-(manuales).
+En la versión 0.3.0 pasaron las 73 pruebas de `cargo test --workspace --locked`
+tras compilar `titanyx-testcore`. También pasaron por separado las dos pruebas
+manuales de comunicación con el runner e instalación de núcleos.
 
 ## 3. Problemas conocidos
 
@@ -46,9 +45,7 @@ Tests: `cargo test --workspace` da 30 que pasan, 0 que fallan y 3 ignorados
    también con el mando desactivado, como teclas). Puede ser uso real del
    usuario o Steam Input en modo escritorio. **Pendiente:** confirmarlo con
    `RUST_LOG=titanyx=debug` sin el mando conectado y con Steam cerrado.
-2. **El runner solo renderiza por software.** No implementa
-   `RETRO_ENVIRONMENT_SET_HW_RENDER`. Es suficiente para los núcleos actuales
-   (fbneo, mesen, snes9x, mgba, pcsx_rearmed).
+2. ~~El runner solo renderiza por software~~: resuelto, dibuja por OpenGL (§11).
 3. **Ritmo del runner por reloj.** No hay control dinámico de la frecuencia de
    audio (TODO en `apps/titanyx-runner/src/main.rs`); pueden aparecer
    crujidos en equipos lentos.
@@ -75,12 +72,6 @@ Cada tarea incluye dónde tocar y cómo saber que está terminada.
 
 ### P0: base sólida
 
-- **T1. Hacer público el repositorio** (hoy es privado), solo cuando el
-  usuario lo decida. Antes conviene T14 (dominio propio para el registro,
-  porque la URL actual incluye su usuario de Cloudflare) y revisar el email
-  del autor en los commits.
-  *Hecho cuando:* el usuario lo aprueba y `gh repo edit --visibility public`
-  está hecho.
 - **T2. Partida real de principio a fin.** Con una ROM homebrew libre de SNES
   o NES, lanzarla desde la interfaz, jugar, guardar y cargar estado, y salir.
   *Hecho cuando:* funciona con el mando y el launcher vuelve al inicio y
@@ -103,11 +94,8 @@ Cada tarea incluye dónde tocar y cómo saber que está terminada.
   `queued_bytes()` (objetivo de 40–60 ms de cola).
   *Hecho cuando:* sin cortes ni crujidos y las métricas muestran una cola
   estable.
-- **T6. Probar los emuladores standalone de verdad:** Dolphin, RPCS3 y
-  shadPS4 desde la interfaz. Contrastar sus argumentos de línea de comandos
-  con su `--help` y los bindings de PCSX2 con su «Mapeo automático».
-  Archivos: `crates/titanyx-launcher/src/config.rs` y `pcsx2.rs`.
-- **T7. Configurar mandos en Dolphin** (`GCPadNew.ini`), igual que PCSX2.
+- **T6 y T7.** Sustituidas por los núcleos directos y los controles propios
+  (§10 y §11).
 
 ### P2: biblioteca y metadatos
 
@@ -147,7 +135,7 @@ Cada tarea incluye dónde tocar y cómo saber que está terminada.
 | Decisión | Motivo |
 |---|---|
 | Runner en un proceso aparte | libretro usa estado global (un núcleo por proceso); se libera toda la RAM al salir; un fallo del núcleo no tumba la interfaz |
-| Híbrido libretro + standalone | PS3/PS4 no tienen núcleo libretro; PCSX2 y Dolphin standalone son más maduros que sus núcleos |
+| Todas las consolas con núcleos libretro (2026-12-24) | El usuario no quiere ver ventanas ni ajustes de otros emuladores. Ya existen núcleos oficiales de PS3 y PS4 |
 | PS1 con `pcsx_rearmed` | Trae BIOS HLE: funciona sin BIOS de Sony |
 | FFI escrito a mano (no bindgen) | Evita depender de libclang en cada máquina |
 | egui (glow) | Ligero, inmediato y fácil de dibujar a medida |
@@ -159,10 +147,9 @@ Cada tarea incluye dónde tocar y cómo saber que está terminada.
 
 ## 6. Cómo continuar con otro modelo de IA
 
-1. Pídele que lea `AGENTS.md`, este fichero y `docs/ARCHITECTURE.md`.
+1. Pídele que lea `README.md`, este fichero y `docs/ARCHITECTURE.md`.
 2. Dale **una tarea** de la §4 con su criterio de «hecho cuando».
-3. Exige la definición de terminado de `AGENTS.md`: build sin avisos, tests en
-   verde y captura si toca la interfaz.
+3. Comprueba la compilación y las pruebas.
 4. Para cambios de interfaz, que use `scripts/capture-window.ps1` y revise el
    PNG antes de darlo por bueno.
 5. Para el registro de plugins, que no publique ni borre nada en Cloudflare
@@ -226,7 +213,6 @@ de la carpeta de datos.
   ese identificador.
 - **Los ids de plugins `dev.auralix.*`:** son el espacio de nombres de la
   empresa.
-- **El repositorio** `Alexito-Hub/auralix-emulators`.
 
 **Migración automática** (`apps/titanyx/src/migrate.rs`): en el primer
 arranque se mueve la carpeta antigua a la nueva (mismo disco: no se copia
@@ -274,3 +260,62 @@ el núcleo de prueba corrió a 60 fps.
 Ojo al lanzar desde la terminal de la app de escritorio de Claude: es una app
 empaquetada (MSIX) y lo que se ejecuta desde ella escribe `%APPDATA%` en
 `…\Packages\Claude_…\LocalCache\Roaming`, no en el `AppData` real.
+**Solo los ficheros nuevos:** los que ya existen (partidas, biblioteca) se
+modifican en el `AppData` real. Antes de probar con un juego del usuario, copia
+su `saves\<núcleo>\<juego>.auto.state`, porque al salir se sobrescribe.
+
+## 10. Controles configurables (2026-12-24)
+
+**Ajustes → Controles** asigna teclas y botones del mando por consola y por
+jugador (hasta 4), en todas las consolas.
+
+- **Datos:** `data/controls.toml`, solo con los cambios. Manda la consola,
+  luego el perfil `general` («Todas») y luego los valores de serie. Si el
+  fichero no es válido, se guarda una copia en `controls.toml.invalid`.
+- **Código:** los botones posibles están en `titanyx-ipc::controls`, las
+  asignaciones en `apps/titanyx/src/controls.rs` y la pantalla en
+  `apps/titanyx/src/ui/controls.rs`.
+- **Mando:** el launcher envía las asignaciones en `LaunchSpec::gamepad_maps`
+  y el runner las aplica en cada frame. Un cambio vale desde la siguiente
+  partida.
+- **Teclado:** lo lee la interfaz (`GameKeyboard`) y llega al runner por la
+  memoria compartida, una máscara de `PadTarget` por jugador.
+- **Asignar un control ya usado** intercambia los dos botones.
+- **Teclas reservadas:** Esc, F5, F7 y F11; y Ctrl, Alt y Windows, porque
+  egui y el sistema se quedan con sus combinaciones.
+- **Repartos de serie:** las consolas con sticks usan WASD, TFGH e IJKL en el
+  teclado; GameCube y Wii respetan la posición de los botones en el mando.
+- **PS1 usa un DualShock** (`System::port_device`). Antes se quedaba con el
+  mando digital que trae `pcsx_rearmed` y los sticks no hacían nada.
+
+Probado con un juego real de PS1: tecla reasignada, tecla antigua sin efecto,
+giro con el stick y pausa. **Falta probar** la asignación con un mando físico.
+
+## 11. Consolas 3D como núcleos directos (2026-12-24)
+
+PCSX2, Dolphin, RPCS3 y shadPS4 ya no se lanzan como programas aparte: sus
+núcleos libretro corren en el runner como el resto. Diseño en
+[ARCHITECTURE.md](ARCHITECTURE.md) §1 y §2. Se eliminaron `embed.rs`,
+`config.rs` (`emulators.toml`), `controllers.rs` y la escritura de INI.
+
+| Consola | Estado | Qué se probó |
+|---|---|---|
+| PS2 | ✅ | Menú de la consola con mando; un disco propio desde la app: instalar, jugar, pausar, salir y «Continuar». 60 fps a 1x en Iris Xe |
+| GameCube | ✅ núcleo | Programa propio a 60 fps y los 8 botones uno a uno. **Falta un juego real** |
+| Wii | ⚠️ | Mismo núcleo que GameCube. **Sin probar con ningún juego ni tipo de mando** |
+| PS3 | ⚠️ | El núcleo carga y pide el firmware. **Sin probar con firmware ni juegos**: sin él se cierra con desbordamiento de pila, por eso `launch` lo exige antes |
+| PS4 | ⚠️ | El núcleo arranca y entrega imagen. **Sin probar con ningún juego** |
+
+- **Resolución:** con gráfica integrada se queda en 1x salvo que el usuario
+  elija otra (`Settings::graphics_prefs`). El menú de PS2 a 2x daba unos 40 fps.
+- **Datos antiguos:** los «Continuar» de PCSX2 no sirven; BIOS y tarjetas, sí.
+  Los programas externos ya instalados en `emulators/` no se borran.
+- **`TITANYX_DATA_DIR=<carpeta>`** cambia la carpeta de datos: úsala para
+  probar sin tocar la biblioteca ni las partidas del usuario.
+- **Vibración:** los juegos ya pueden hacer vibrar el mando. Sin probar con uno
+  físico.
+- **Juego en línea:** no hay nada en la interfaz. El núcleo de PS2 emula el
+  adaptador de red (`pcsx2_dev9_eth`), y el de Dolphin, el de banda ancha
+  (`dolphin_gc_sp1`) y la conexión de Wii.
+- **Web v0.3.0:** explica los núcleos integrados, los perfiles de controles y
+  la incompatibilidad de los estados antiguos de PCSX2.

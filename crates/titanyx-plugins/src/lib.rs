@@ -11,7 +11,8 @@ pub mod store;
 mod validate;
 
 pub use manifest::{
-    CatalogGame, CatalogSpec, Download, License, Manifest, MetadataProvider, MetadataSpec, PluginKind, ThemeSpec,
+    CatalogGame, CatalogSpec, Download, License, Manifest, MetadataProvider, MetadataSpec,
+    PluginKind, ThemeSpec,
 };
 pub use validate::{ALLOWED_SPDX, Issue, MAX_DOWNLOAD_BYTES, is_valid_id, validate};
 
@@ -23,9 +24,14 @@ pub enum ManifestError {
 
 /// Lee y valida un `plugin.toml`. Devuelve el manifiesto solo si no hay incidencias.
 pub fn parse_and_validate(text: &str) -> Result<Manifest, ParseOutcome> {
-    let manifest: Manifest = toml::from_str(text).map_err(|e| ParseOutcome::Invalid(vec![Issue::Syntax(e.to_string())]))?;
+    let manifest: Manifest = toml::from_str(text)
+        .map_err(|e| ParseOutcome::Invalid(vec![Issue::Syntax(e.to_string())]))?;
     let issues = validate(&manifest);
-    if issues.is_empty() { Ok(manifest) } else { Err(ParseOutcome::Invalid(issues)) }
+    if issues.is_empty() {
+        Ok(manifest)
+    } else {
+        Err(ParseOutcome::Invalid(issues))
+    }
 }
 
 #[derive(Debug)]

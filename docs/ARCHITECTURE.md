@@ -1,20 +1,24 @@
 # Titanyx: arquitectura
 
-## 1. Modelo híbrido
+## 1. Un núcleo por consola
 
-| Sistema | Backend | Programa | Por qué |
+Todas las consolas corren igual: un núcleo libretro dentro de `titanyx-runner`,
+sin ventanas ni ajustes de otros programas.
+
+| Sistema | Núcleo | Cómo dibuja | Datos en `emulators/` |
 |---|---|---|---|
-| Arcade | libretro (runner) | `fbneo` | Render por software, bajo coste |
-| NES / SNES / GBA | libretro (runner) | `mesen`, `snes9x`, `mgba` | Ídem |
-| PS1 | libretro (runner) | `pcsx_rearmed` | BIOS HLE incluida: funciona sin BIOS de Sony |
-| PS2 | standalone | PCSX2 (`pcsx2-qt`) | Render por GPU propio y más maduro que su núcleo libretro |
-| GameCube / Wii | standalone | Dolphin | Ídem |
-| PS3 | standalone | RPCS3 | No existe núcleo libretro |
-| PS4 | standalone | shadPS4 | No existe núcleo libretro (experimental) |
+| Arcade | `fbneo`, `mame2003_plus`, `mame` | CPU | — |
+| NES / SNES / GBA | `mesen`, `snes9x`, `mgba` | CPU | — |
+| PS1 | `pcsx_rearmed` | CPU; BIOS HLE incluida | — |
+| PS2 | `pcsx2` (LRPS2) | OpenGL | `pcsx2/` (BIOS, tarjetas de memoria) |
+| GameCube / Wii | `dolphin` | OpenGL | `dolphin-emu/Sys` |
+| PS3 | `rpcs3` | Vulkan propio; entrega la imagen en memoria | `rpcs3/`, `PS3UPDAT.PUP` |
+| PS4 | `shadps4` (experimental) | Vulkan propio; entrega la imagen en memoria | `shadPS4/` |
 
-El runner solo necesita render por software, así que no hace falta
-implementar el render por hardware de libretro (contextos GL/Vulkan
-compartidos), que es la parte más costosa de un frontend.
+Los núcleos 3D reciben `emulators/` como carpeta «system» de libretro
+(`Paths::core_system_dir`). Tiene la misma estructura que dejaban los
+emuladores externos de las versiones hasta la 0.2.1, así que las BIOS, las
+tarjetas de memoria y los juegos instalados siguen valiendo sin migrar nada.
 
 ## 2. Procesos
 
@@ -22,76 +26,65 @@ compartidos), que es la parte más costosa de un frontend.
 ┌────────────────────── titanyx (launcher) ──────────────────────┐
 │ UI egui (reactiva)          Catalog (SQLite WAL)               │
 │ hilo "background": tokio current_thread → scraper              │
-│ por partida: hilo game-watch (+ hilo ipc-server si es runner)  │
-└──────────┬─────────────────────────────────────┬───────────────┘
-           │ socket local (postcard)             │ spawn + CLI
-┌──────────▼────────── titanyx-runner ──┐  ┌─────▼──────────────────────┐
-│ 1 núcleo libretro + SDL3 (software)   │  │ PCSX2 / Dolphin / RPCS3 /  │
-└───────────────────────────────────────┘  │ shadPS4 a pantalla completa│
-                                           └────────────────────────────┘
+│ por partida: hilos game-watch e ipc-server                     │
+└──────────┬─────────────────────────────────────▲───────────────┘
+           │ socket local (postcard): control    │ memoria compartida:
+           │                                     │ imagen, teclado, volumen
+┌──────────▼─────────────────────────────────────┴───────────────┐
+│ titanyx-runner: 1 núcleo libretro + SDL3 + OpenGL oculto       │
+└────────────────────────────────────────────────────────────────┘
 ```
 
 ### Sesión de juego (`titanyx-launcher::session`)
 
-1. **Runner:** el launcher crea el listener (named pipe
-   `titanyx-<pid>-<n>.sock`) **antes** de lanzar el proceso, así que no hay
-   carrera. El hilo `ipc-server` acepta con sondeo no bloqueante (máx. 20 s, o
-   hasta que el proceso muera) y reenvía `FromRunner` a la UI.
-   `GameSession::send` manda `ToRunner` (pausa, reset, savestates, salir).
-2. **Standalone:** se lanza con los argumentos de `emulators.toml`.
-3. **Ambos:** el hilo `game-watch` sondea `try_wait` cada 250 ms y emite
+1. El launcher crea el listener (named pipe `titanyx-<pid>-<n>.sock`) **antes**
+   de lanzar el proceso, así que no hay carrera. El hilo `ipc-server` acepta
+   con sondeo no bloqueante (máx. 20 s, o hasta que el proceso muera) y reenvía
+   `FromRunner` a la UI. `GameSession::send` manda `ToRunner` (pausa, reset,
+   savestates, salir).
+2. El hilo `game-watch` sondea `try_wait` cada 250 ms y emite
    `SessionEvent::Exited`. Cada evento llama a `ctx.request_repaint()` para
    que egui, que solo repinta cuando hay eventos, se entere aunque no haya
    input. Al salir, la UI reanuda el scraper.
 
-### `emulators.toml` (se crea con valores por defecto al primer arranque)
+### Dibujo por GPU (`titanyx-runner::gpu`)
 
-```toml
-[pcsx2]
-program = "C:/Emuladores/PCSX2/pcsx2-qt.exe"
-args = ["-batch", "-nogui", "-fullscreen", "--", "{rom}"]
-manage_controllers = true
-# inis_dir = "..."   # opcional: autodetecta modo portable o Documentos\PCSX2
+- El núcleo dibuja en un framebuffer de Titanyx, en una ventana SDL que nunca
+  se muestra. Se pide OpenGL 4.6 y se baja hasta lo que exige el núcleo.
+- Al acabar cada frame, la GPU copia la imagen a un búfer (la endereza, la
+  reduce si pasa de 1920×1440 y quita el alfa) que se lee en el siguiente. La
+  CPU no espera a la GPU: 0,65 ms por frame a 1280×896 en una Iris Xe.
+- Los núcleos recuerdan lo que dejan enlazado en el contexto: todo lo que se
+  toca ahí se guarda y se restaura (`SavedState`).
+- Los que piden Vulkan o Direct3D se rechazan y prueban con otra cosa. Por eso
+  `options.rs` fija `pcsx2_renderer=OpenGL`.
 
-[dolphin]
-program = "C:/Emuladores/Dolphin/Dolphin.exe"
-args = ["--batch", "--config=Dolphin.Display.Fullscreen=True",
-        "--config=Dolphin.Interface.ConfirmStop=False", "--exec={rom}"]
+### Hilos de los núcleos
 
-[rpcs3]
-program = "C:/Emuladores/RPCS3/rpcs3.exe"
-args = ["--no-gui", "--fullscreen", "{rom}"]     # {rom} = EBOOT.BIN o carpeta
+La sesión libretro vive en un `thread_local` del hilo de emulación, con dos
+excepciones que deben responder desde **cualquier** hilo: los mandos y la
+vibración (`InputSource`). Dolphin los lee desde su hilo de CPU; sin esto,
+ningún botón funciona. El hilo de emulación tiene 32 MiB de pila porque
+algunos núcleos no caben en el MiB que da Windows.
 
-[shadps4]
-program = "C:/Emuladores/shadPS4/shadPS4.exe"
-args = ["--fullscreen", "true", "--game", "{rom}"]  # {rom} = eboot.bin
-```
+### Opciones de los núcleos (`titanyx-launcher::options`)
 
-Las CLI cambian entre versiones: comprueba con `--help` de tu versión y
-ajusta el fichero sin recompilar.
-
-### Mandos para PCSX2 (`controllers` + `pcsx2`)
-
-Antes de lanzar PCSX2, SDL3 se inicializa, enumera los mandos y se cierra
-(no retiene dispositivos que PCSX2 vaya a abrir). Se reescriben solo las
-claves de botones de `[Pad1]`/`[Pad2]` (`SDL-<n>/A`, `SDL-<n>/+LeftTrigger`…)
-y `[InputSources] SDL = true`. Se conservan los comentarios, el resto de
-ajustes y los finales de línea. La escritura es atómica y la primera vez se
-guarda `PCSX2.ini.titanyx-bak`. Si `PCSX2.ini` no existe (PCSX2 nunca se ha
-ejecutado), no se toca nada.
+Traduce los ajustes de Titanyx a las opciones de cada núcleo. Para ver qué
+admite uno, lanza una partida con `RUST_LOG=opciones=debug` y mira
+`runner.log`.
 
 ## 3. Crates
 
 | Crate | Responsabilidad | Depende de |
 |---|---|---|
-| `titanyx-libretro` | FFI escrito a mano, `Core` (carga, run, savestates), callbacks en `thread_local` | libloading, memmap2 |
-| `titanyx-input` | SDL3 Gamepad → RetroPad, hotplug, puertos estables | libretro, sdl3 |
-| `titanyx-ipc` | `LaunchSpec`, `ToRunner`/`FromRunner`, framing u32+postcard | interprocess |
+| `titanyx-libretro` | FFI escrito a mano, `Core` (carga, run, savestates), callbacks en `thread_local`, mandos legibles desde cualquier hilo | libloading, memmap2 |
+| `titanyx-input` | SDL3 Gamepad → RetroPad con los botones del usuario, hotplug, puertos estables | ipc, libretro, sdl3 |
+| `titanyx-ipc` | `LaunchSpec`, `ToRunner`/`FromRunner`, framing u32+postcard, vocabulario de los controles (`controls`) | interprocess |
 | `titanyx-library` | SQLite, escaneo incremental, CRC32+SHA-1 en streaming | rusqlite, walkdir |
 | `titanyx-scraper` | Cola acotada, semáforo, rate-limit, descarga en streaming | tokio, reqwest, governor |
-| `titanyx-launcher` | `System` → `Backend`, `emulators.toml`, sesiones, IPC (servidor), mandos para PCSX2 | ipc, interprocess, sdl3 (solo sondeo) |
+| `titanyx-launcher` | `System` → núcleo y opciones, BIOS y datos de cada consola, sesiones, IPC (servidor) | ipc, installer, interprocess |
 | `apps/titanyx` | UI, orquestación | todos menos libretro/input |
-| `apps/titanyx-runner` | Bucle de emulación | libretro, input, ipc, sdl3 |
+| `apps/titanyx-runner` | Bucle de emulación, dibujo por GPU, audio | libretro, input, ipc, sdl3, glow |
 
 Regla: **el launcher nunca carga un núcleo** (SDL solo se usa un instante, para sondear mandos), y el runner
 nunca enlaza tokio, reqwest ni egui. Cada binario solo carga lo que usa.
@@ -134,7 +127,7 @@ lo expondría a retiradas (DMCA) y a perder el hosting.
 2. **Sincronía A/V** en el runner: ajustar el ritmo según `queued_bytes()` de SDL.
 3. **Gestor de núcleos:** descarga desde el buildbot con verificación.
 4. **Matcher DAT** (No-Intro/Redump) → títulos canónicos → mejores carátulas.
-5. **Mandos para Dolphin** (`GCPadNew.ini`) con el mismo esquema que PCSX2.
+5. ~~Mandos para Dolphin~~: resuelto con los controles propios.
 6. **UI de TV** navegable con mando.
 
 ## 8. Compilar en Windows sin CMake
@@ -165,7 +158,7 @@ savestates de 16 bytes. Permite probar todo el frontend sin juegos.
 |---|---|---|
 | Host libretro (automática) | `cargo build -p titanyx-testcore` y `cargo test -p titanyx-libretro` | Carga FFI, vídeo, audio, input, savestates, un núcleo por proceso |
 | IPC real | `cargo test -p titanyx-launcher --test runner_ipc -- --ignored` | Listener, conexión, `Started`, `SaveState`, `Quit`, código de salida |
-| Mandos | `cargo test -p titanyx-launcher --test controllers -- --ignored --nocapture` | Sondeo SDL y el `PCSX2.ini` resultante |
+| Núcleo real | `cargo run -p titanyx-launcher --example probar_nucleo -- …` | Lanza un núcleo por la vía de la app, pulsa botones y guarda capturas |
 | Visual/manual | `.\scripts\run-testcore.ps1` | Ventana, sonido, mando o teclado (flechas, Z/X, Enter, Esc) |
 
 Medido el 2026-12-09 (debug, Windows 11, ventana):
@@ -214,7 +207,7 @@ suyos, ya sea con **Biblioteca → Añadir carpeta…** o con
 
 Limitaciones conocidas:
 
-- **PS4:** los `.pkg` no se catalogan; shadPS4 necesita el juego instalado.
+- **PS4:** los `.pkg` no se catalogan; hay que cargar la carpeta del juego.
 - **Ficheros ambiguos:** un `.iso` o `.chd` sin cabecera reconocible ni carpeta
   con nombre de sistema no se cataloga.
 - **Juegos en `.zip`:** un `.zip` que contenga un juego de cartucho se trata
@@ -247,11 +240,10 @@ un sistema, o al elegir un juego, se instala lo que falte:
 
 | Sistema | Paquete | Origen oficial | Verificación |
 |---|---|---|---|
-| Arcade, NES, SNES, GBA, PS1 | núcleo libretro | buildbot.libretro.com | HTTPS |
-| PS2 | PCSX2 | GitHub PCSX2/pcsx2 | SHA-256 de GitHub |
-| GameCube / Wii | Dolphin | API de versiones de dolphin-emu.org | HTTPS |
-| PS3 | RPCS3 | GitHub RPCS3/rpcs3-binaries-win | SHA-256 de GitHub |
-| PS4 | shadPS4 | GitHub shadps4-emu/shadPS4 | SHA-256 de GitHub |
+| Todos | núcleo libretro | buildbot.libretro.com | HTTPS |
+| PS2, GameCube / Wii | archivos de apoyo (`LRPS2.zip`, `Dolphin.zip`) | buildbot.libretro.com/assets | HTTPS |
+| PS3 | firmware (`PS3UPDAT.PUP`) | servidor de actualizaciones de Sony | — |
+| PS3, solo para instalar `.pkg` | RPCS3 | GitHub RPCS3/rpcs3-binaries-win | SHA-256 de GitHub |
 
 Cómo funciona:
 
@@ -260,14 +252,13 @@ Cómo funciona:
   se sustituye la carpeta de un solo golpe; la versión anterior pasa a
   `<emulador>.anterior`.
 - La extracción de `.zip` y `.7z` rechaza rutas con `..` o absolutas.
-- Los emuladores se instalan en modo portable (`portable.ini` o
-  `portable.txt`), así su configuración queda junto al ejecutable.
 - Al arrancar se borran los restos de una instalación interrumpida.
-- Las BIOS y firmwares no se descargan nunca; la pantalla de cada sistema
+- Las BIOS no se descargan nunca; la pantalla de cada sistema
   explica cómo obtenerlos legalmente.
 
 Prueba real: `cargo test -p titanyx-installer --test real_install -- --ignored`
-instala `pcsx_rearmed` y PCSX2 (unos 27 MB) en una carpeta temporal.
+instala `pcsx_rearmed` y `dolphin` con sus archivos (unos 13 MB) en una
+carpeta temporal.
 
 ## 12. Interfaz v2: escenario y fila de juegos
 

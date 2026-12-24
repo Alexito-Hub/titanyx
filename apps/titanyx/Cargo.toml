@@ -12,6 +12,7 @@ winresource = "0.1"
 
 [dependencies]
 titanyx-runner = { path = "../titanyx-runner" }
+titanyx-input.workspace = true
 titanyx-ipc.workspace = true
 titanyx-library.workspace = true
 titanyx-scraper.workspace = true
@@ -45,13 +46,7 @@ sevenz-rust2.workspace = true
 raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Gdi",
-    "Win32_System_SystemInformation",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_WindowsAndMessaging",
-] }
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
 
 [lints]
 workspace = true

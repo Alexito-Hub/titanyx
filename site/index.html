@@ -35,7 +35,7 @@
         <div class="hero-copy">
           <div class="pill-badge">
             <span class="dot"></span>
-            <span id="release-badge">v0.2.0 · Windows 10/11 (x64)</span>
+            <span id="release-badge">Windows 10/11 (x64)</span>
           </div>
           <h1>Tu biblioteca retro y HD en una interfaz de consola ultrarrápida.</h1>
           <p class="lead">
@@ -47,10 +47,10 @@
           <div class="cta-row" id="descargar">
             <a id="primary-download-btn" class="btn btn-primary btn-lg" href="https://github.com/Alexito-Hub/titanyx/releases/latest" target="_blank" rel="noopener">
               <span>Descargar instalador</span>
-              <small id="download-filename">Titanyx-Setup-0.2.0.exe</small>
+              <small id="download-filename">Última versión en GitHub</small>
             </a>
             <a id="checksum-link" class="btn btn-ghost btn-lg" href="https://github.com/Alexito-Hub/titanyx/releases/latest" target="_blank" rel="noopener">
-              Ver SHA-256 y notas
+              Ver SHA-256
             </a>
           </div>
 
@@ -66,7 +66,7 @@
                 <img src="assets/titanyx-mark.svg" alt="" class="mini-mark">
                 <span>Titanyx</span>
               </div>
-              <span class="bar-pill" id="preview-version-pill">v0.2.0</span>
+              <span class="bar-pill" id="preview-version-pill">Windows x64</span>
             </div>
             <div class="console-stage">
               <div class="stage-label">SISTEMA ACTIVO</div>
@@ -83,9 +83,9 @@
                   <small>Parent/child · BIOS zip</small>
                 </div>
                 <div class="stage-card">
-                  <span class="tag">HD CONSOLAS</span>
-                  <strong>PS2 · Wii · PS3 · PS4</strong>
-                  <small>Mando SDL + auto-install</small>
+                  <span class="tag">NÚCLEOS 3D</span>
+                  <strong>PS2 · GameCube · Wii</strong>
+                  <small>Controles por jugador</small>
                 </div>
               </div>
               <div class="gamepad-hints">
@@ -103,14 +103,14 @@
     <section id="sistemas" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>10 sistemas integrados, cero configuración tediosa</h2>
-          <p>Núcleos ligeros aislados para consolas clásicas y lanzadores oficiales integrados para sistemas modernos.</p>
+          <h2>10 sistemas en una misma interfaz</h2>
+          <p>Los núcleos se ejecutan dentro de Titanyx. Usa el mismo menú para configurar los controles, pausar la partida y volver a tu biblioteca.</p>
         </div>
         <div class="systems-grid">
           <article class="sys-card">
             <span class="sys-era">8 & 16 BITS</span>
             <h3>NES, SNES y Game Boy Advance</h3>
-            <p>Núcleos libretro en proceso aislado con FCEUmm, Snes9x y mGBA, shader limpio y estados rápidos instantáneos.</p>
+            <p>Mesen, Snes9x y mGBA permiten guardar y recuperar la partida desde el menú de Titanyx.</p>
           </article>
           <article class="sys-card">
             <span class="sys-era">ARCADE MULTI-MOTOR</span>
@@ -119,23 +119,23 @@
           </article>
           <article class="sys-card">
             <span class="sys-era">PLAYSTATION 1</span>
-            <h3>SwanStation / Beetle PSX</h3>
+            <h3>PCSX ReARMed con DualShock</h3>
             <p>Compatibilidad CUE/BIN, CHD y PBP, tarjetas de memoria gestionadas internamente y guardado rápido dentro del juego.</p>
           </article>
           <article class="sys-card">
             <span class="sys-era">PLAYSTATION 2</span>
             <h3>PCSX2 integrado</h3>
-            <p>Lanzamiento directo al juego en pantalla completa o ventana, idioma español por defecto y mapeo unificado de mando DualShock.</p>
+            <p>Usa tu propia BIOS. Antes de actualizar a 0.3.0, guarda en la tarjeta de memoria del juego. Los estados de «Continuar» del antiguo PCSX2 externo son incompatibles.</p>
           </article>
           <article class="sys-card">
             <span class="sys-era">NINTENDO 3D</span>
             <h3>GameCube y Wii (Dolphin)</h3>
-            <p>Detección automática de ISO, RVZ, WBFS y GCZ con instalación oficial en un clic y controles listos para jugar.</p>
+            <p>Dolphin se ejecuta dentro de Titanyx. La compatibilidad con juegos de GameCube y Wii sigue en pruebas.</p>
           </article>
           <article class="sys-card">
             <span class="sys-era">ALTA DEFINICIÓN</span>
             <h3>PlayStation 3 y PlayStation 4</h3>
-            <p>Soporte para RPCS3 (carpetas JB, ISO, PKG+RAP, gestor de firmware oficial) y shadPS4 con detección por CUSA.</p>
+            <p>Integración experimental de RPCS3 y shadPS4, pendiente de pruebas con juegos reales. PS3 requiere el firmware oficial de Sony.</p>
           </article>
         </div>
       </div>
@@ -149,8 +149,8 @@
         </div>
         <div class="features-grid">
           <div class="feature-card">
-            <h3>Control 100 % con mando</h3>
-            <p>Navega el carrusel inicial, botones de cabecera, filtros de «Mis juegos», pestañas de ajustes, sliders de volumen y vistas de plugins sin tocar el ratón.</p>
+            <h3>Controles para hasta 4 jugadores</h3>
+            <p>En Ajustes → Controles, asigna teclas y botones del mando por jugador. Crea un perfil general o personalízalo para cada consola.</p>
           </div>
           <div class="feature-card">
             <h3>Bóveda protegida («Mis juegos»)</h3>
@@ -183,7 +183,7 @@
           <div class="code-title">Flujo de actualización y plugins</div>
           <pre><code>Titanyx.exe (Núcleo limpio)
  ├── Motor libretro aislado (titanyx-runner)
- ├── Lanzadores oficiales (PCSX2 / Dolphin / RPCS3 / shadPS4)
+ │    └── Núcleos 3D (PCSX2 / Dolphin / RPCS3 / shadPS4)
  ├── Auto-actualizador GitHub Releases + SHA-256
  └── Plugins externos (instalados bajo demanda)
       └── *.titanyx-plugin (fuera del instalador base)</code></pre>
@@ -194,17 +194,12 @@
     <section id="actualizaciones" class="section section-alt">
       <div class="container split-box">
         <div class="code-card">
-          <div class="code-title">Pipeline CI/CD en GitHub</div>
-          <pre><code>git tag v0.2.x &amp;&amp; git push origin v0.2.x
-  ├─ 1. Compila workspace Rust en windows-latest
-  ├─ 2. Ejecuta cargo test --workspace
-  ├─ 3. Empaqueta Titanyx-Setup-*.exe + SHA256SUMS.txt
-  ├─ 4. Publica GitHub Release automáticamente
-  └─ 5. La app detecta el tag, verifica SHA-256 y actualiza sola</code></pre>
+          <div class="code-title">Antes de instalar la versión 0.3.0</div>
+          <p>Si juegas en PS2, abre tu partida en la versión anterior y guarda desde el menú del juego. La actualización conserva las tarjetas de memoria, pero cambia el formato de los estados de «Continuar».</p>
         </div>
         <div>
           <span class="pill-badge"><span class="dot"></span>Actualización continua</span>
-          <h2>Actualizaciones silenciosas con firma SHA-256</h2>
+          <h2>Actualizaciones con verificación SHA-256</h2>
           <p>
             Cada vez que se publica una nueva versión en GitHub Releases, Titanyx la detecta al iniciar o desde
             <strong>Configuración → Actualizaciones de Titanyx</strong>.

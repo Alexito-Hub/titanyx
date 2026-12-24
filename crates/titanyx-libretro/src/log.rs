@@ -46,6 +46,11 @@ unsafe extern "C" fn sink(level: c_int, message: *const c_char) {
         2 => tracing::warn!(target: "nucleo", "{text}"),
         _ => tracing::error!(target: "nucleo", "{text}"),
     }
+    remember(text);
+}
+
+/// Guarda una línea para `recent_core_logs`.
+pub(crate) fn remember(text: &str) {
     let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
     if recent.len() == RECENT_LINES {
         recent.pop_front();
@@ -55,5 +60,10 @@ unsafe extern "C" fn sink(level: c_int, message: *const c_char) {
 
 /// Copia de las últimas líneas que escribió el núcleo (la más reciente al final).
 pub fn recent_core_logs() -> Vec<String> {
-    RECENT.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
+    RECENT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .cloned()
+        .collect()
 }

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Etiqueta de versión existente o nueva (ej. v0.2.0)"
+        description: "Etiqueta correspondiente a Cargo.toml (ej. v0.3.0)"
         required: false
         default: ""
 
@@ -36,7 +36,9 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$PWD\vendor\SDL3\lib\x64;$env:PATH"
-          cargo test --workspace
+          cargo build --locked -p titanyx-testcore
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --workspace
 
       - name: Instalar Inno Setup 6
         shell: pwsh
@@ -64,6 +66,7 @@ jobs:
             throw "No se pudo leer la versión en Cargo.toml"
           }
           $tag = if ($env:REF_TYPE -eq "tag") { $env:REF_NAME } elseif ($env:INPUT_TAG) { $env:INPUT_TAG } else { "v$ver" }
+          if ($tag -cne "v$ver") { throw "La etiqueta debe ser v$ver" }
           $installer = "dist/Titanyx-Setup-$ver.exe"
           $sums = "dist/SHA256SUMS.txt"
           if (-not (Test-Path $installer)) { throw "Falta $installer" }
@@ -73,14 +76,18 @@ jobs:
           "installer=$installer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Publicar GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: Titanyx ${{ steps.meta.outputs.tag }}
-          generate_release_notes: true
-          files: |
-            ${{ steps.meta.outputs.installer }}
-            dist/SHA256SUMS.txt
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          INSTALLER: ${{ steps.meta.outputs.installer }}
+        run: |
+          $existing = git ls-remote --refs origin "refs/tags/$env:TAG"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($existing -and ($existing -split '\s+')[0] -ne $env:GITHUB_SHA -and $env:GITHUB_REF_TYPE -ne "tag") {
+            throw "La etiqueta ya existe. Ejecuta el workflow desde esa etiqueta."
+          }
+          gh release create $env:TAG $env:INSTALLER dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title "Titanyx $env:TAG" --generate-notes
 
   update-pages:
     name: Actualizar web en GitHub Pages

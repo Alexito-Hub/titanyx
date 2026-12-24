@@ -6,7 +6,7 @@
 
 mod background;
 mod compat;
-mod embed;
+mod controls;
 mod installs;
 mod migrate;
 mod nav;
@@ -25,24 +25,28 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use compat::CompatService;
+use controls::Controls;
+use eframe::egui;
 use titanyx_installer::Package;
 use titanyx_ipc::{FromRunner, ToRunner};
 use titanyx_launcher::arcade::{ArcadeAudit, ArcadeDatIndex, ArcadeEngine};
-use titanyx_launcher::{EmulatorsConfig, GameSession, LaunchOptions, Paths, SessionEvent, System};
+use titanyx_launcher::{
+    GameSession, LaunchError, LaunchOptions, Paths, SessionEvent, System, ps2, ps3, ps4,
+};
 use titanyx_library::{Catalog, GameEntry};
-use eframe::egui;
 
+use installs::{InstallState, Installs};
+use nav::{GamepadNav, Nav};
+use plugins::PluginService;
+use scanner::ScanEvent;
+use settings::{HardwareProfile, Settings};
+use thumbnails::{RemoteThumbCache, ThumbnailCache};
 use titanyx_plugins::PluginKind;
 use titanyx_plugins::local::{InstalledLocalPlugin, LocalSourceInput, LocalStore, is_archive_path};
 use titanyx_plugins::store::{InstalledPlugin, Store};
-use installs::{InstallState, Installs};
-use plugins::PluginService;
-use settings::{HardwareProfile, Settings};
-use nav::{GamepadNav, Nav};
-use scanner::ScanEvent;
-use thumbnails::{RemoteThumbCache, ThumbnailCache};
+use ui::controls::ControlsView;
 use ui::playing::PlayingState;
-use ui::settings::SettingsView;
+use ui::settings::{SettingsTab, SettingsView};
 use ui::titlebar::{PlayingTitlebar, TitlebarAction};
 use updater::{UpdateState, Updater};
 
@@ -63,7 +67,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     // `RUST_LOG=titanyx=debug` para depurar; por defecto, solo `info`.
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     // Migra los datos del nombre anterior (Auralix) si hace falta.
@@ -72,6 +77,7 @@ fn main() -> anyhow::Result<()> {
 
     let catalog_path = data.join("library.sqlite");
     let catalog = Catalog::open(&catalog_path)?;
+    let _ = catalog.reset_inherited_boxart();
     let _ = catalog.reset_missing_boxart();
     let local_store = LocalStore::new(data.join("local-plugins"));
     let current_version: semver::Version = env!("CARGO_PKG_VERSION").parse()?;
@@ -82,20 +88,33 @@ fn main() -> anyhow::Result<()> {
     let mut open_installed_notice: Option<String> = None;
     while let Some(arg) = args.next() {
         if arg == "--add-folder" || arg == "--remove-folder" {
-            let folder = PathBuf::from(args.next().ok_or_else(|| anyhow::anyhow!("{arg} necesita una ruta"))?);
-            let folder = std::fs::canonicalize(&folder).map(strip_verbatim).unwrap_or(folder);
+            let folder = PathBuf::from(
+                args.next()
+                    .ok_or_else(|| anyhow::anyhow!("{arg} necesita una ruta"))?,
+            );
+            let folder = std::fs::canonicalize(&folder)
+                .map(strip_verbatim)
+                .unwrap_or(folder);
             if arg == "--add-folder" {
                 catalog.add_folder(&folder)?;
             } else {
                 catalog.remove_folder(&folder)?;
             }
         } else if arg == "--install-local-plugin" {
-            let path = PathBuf::from(args.next().ok_or_else(|| anyhow::anyhow!("{arg} necesita una ruta"))?);
+            let path = PathBuf::from(
+                args.next()
+                    .ok_or_else(|| anyhow::anyhow!("{arg} necesita una ruta"))?,
+            );
             let installed = local_store.install_from_path(&path, &current_version)?;
-            println!("Plugin local instalado: {} ({})", installed.manifest.name, installed.manifest.id);
+            println!(
+                "Plugin local instalado: {} ({})",
+                installed.manifest.name, installed.manifest.id
+            );
             cli_plugin_action = true;
         } else if arg == "--remove-local-plugin" {
-            let id = args.next().ok_or_else(|| anyhow::anyhow!("{arg} necesita un id"))?;
+            let id = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("{arg} necesita un id"))?;
             local_store.remove(&id)?;
             println!("Plugin local eliminado: {id}");
             cli_plugin_action = true;
@@ -105,10 +124,14 @@ fn main() -> anyhow::Result<()> {
             if candidate.is_file() && is_archive_path(&candidate) {
                 match local_store.install_from_path(&candidate, &current_version) {
                     Ok(installed) => {
-                        open_installed_notice = Some(format!("Plugin local instalado: {}", installed.manifest.name));
+                        open_installed_notice = Some(format!(
+                            "Plugin local instalado: {}",
+                            installed.manifest.name
+                        ));
                     }
                     Err(error) => {
-                        open_installed_notice = Some(format!("No se pudo instalar el plugin: {error}"));
+                        open_installed_notice =
+                            Some(format!("No se pudo instalar el plugin: {error}"));
                     }
                 }
             }
@@ -128,18 +151,19 @@ fn main() -> anyhow::Result<()> {
         saves_dir: data.join("saves"),
     };
 
-    // Rutas y argumentos de PCSX2, Dolphin, RPCS3 y shadPS4.
-    let emulators = EmulatorsConfig::load_or_create(&data.join("emulators.toml"))?;
     let settings_path = data.join("settings.toml");
     let settings = Settings::load(&settings_path);
     if !settings_path.is_file() {
         settings.save();
     }
+    let controls = Controls::load(&data.join("controls.toml"));
     let plugin_store = Store::new(data.join("plugins"));
     let homebrew_root = data.join("homebrew");
     let vault_dir = data.join("games");
     std::fs::create_dir_all(&vault_dir)?;
-    let vault_dir = std::fs::canonicalize(&vault_dir).map(strip_verbatim).unwrap_or(vault_dir);
+    let vault_dir = std::fs::canonicalize(&vault_dir)
+        .map(strip_verbatim)
+        .unwrap_or(vault_dir);
     let _ = vault::cleanup_orphan_bin_duplicates(&vault_dir);
     catalog.add_folder(&vault_dir)?;
 
@@ -157,8 +181,8 @@ fn main() -> anyhow::Result<()> {
         }
     }
     let rpcs3_dir = paths.emulators_dir.join("rpcs3");
-    let rpcs3_hdd = titanyx_launcher::rpcs3::hdd_games_dir(&rpcs3_dir);
-    let shadps4_dir = paths.emulators_dir.join("shadps4");
+    let rpcs3_hdd = ps3::hdd_games_dir(&rpcs3_dir);
+    let shadps4_dir = paths.emulators_dir.join("shadPS4");
 
     // Carpetas externas que versiones anteriores vigilaban (p. ej. Descargas): sus juegos se
     // copian a la bóveda y la carpeta deja de vigilarse, así vaciarla ya no borra nada.
@@ -198,12 +222,11 @@ fn main() -> anyhow::Result<()> {
         Box::new(move |cc| {
             ui::theme::install_fonts(&cc.egui_ctx);
             ui::theme::apply(&cc.egui_ctx);
-            let host_hwnd = embed::extract_host_hwnd(cc);
-            let hardware = HardwareProfile::detect(embed::extract_gpu_name(cc));
+            let hardware = HardwareProfile::detect(settings::extract_gpu_name(cc));
             let vault = vault::VaultHandle::spawn(
                 vault_dir,
                 paths.system_dir.clone(),
-                paths.emulators_dir.join("pcsx2").join("bios"),
+                paths.emulators_dir.clone(),
                 rpcs3_dir,
                 shadps4_dir,
                 cc.egui_ctx.clone(),
@@ -218,14 +241,21 @@ fn main() -> anyhow::Result<()> {
             let compat = CompatService::spawn(data.join("compat_cache.json"), cc.egui_ctx.clone())?;
             let arcade_dats = Arc::new(Mutex::new(None));
             spawn_reload_arcade_dats(&paths.system_dir, &arcade_dats, &cc.egui_ctx);
-            let background = background::spawn(catalog_path.clone(), media_dir.clone(), cc.egui_ctx.clone())?;
-            let remote_thumbs = RemoteThumbCache::new(media_dir.join("plugin-thumbs"), cc.egui_ctx.clone());
+            let background =
+                background::spawn(catalog_path.clone(), media_dir.clone(), cc.egui_ctx.clone())?;
+            let remote_thumbs =
+                RemoteThumbCache::new(media_dir.join("plugin-thumbs"), cc.egui_ctx.clone());
             let scanner = scanner::spawn(catalog_path, cc.egui_ctx.clone())?;
             // Al abrir: detectar juegos nuevos o borrados desde la última vez.
             scanner.scan_all();
             let _ = std::fs::remove_dir_all(updater::temp_installer_cleanup_dir());
             let installs = Installs::spawn(paths.install_dirs(), cc.egui_ctx.clone())?;
-            let plugins = PluginService::spawn(plugin_store, local_store, homebrew_root, cc.egui_ctx.clone())?;
+            let plugins = PluginService::spawn(
+                plugin_store,
+                local_store,
+                homebrew_root,
+                cc.egui_ctx.clone(),
+            )?;
             let updater = Updater::spawn(cc.egui_ctx.clone())?;
             let mut app = App {
                 plugins,
@@ -238,8 +268,8 @@ fn main() -> anyhow::Result<()> {
                 arcade_fallback_active: false,
                 current_arcade_engine: None,
                 settings,
+                controls,
                 hardware,
-                host_hwnd,
                 installed_plugins: Vec::new(),
                 installed_local_plugins: Vec::new(),
                 plugins_view: PluginsView::default(),
@@ -247,11 +277,11 @@ fn main() -> anyhow::Result<()> {
                 local_plugin_view: LocalPluginView::default(),
                 library_view: LibraryView::default(),
                 settings_view: SettingsView::default(),
+                controls_view: ControlsView::default(),
                 settings_return_screen: None,
                 ctx: cc.egui_ctx.clone(),
                 catalog,
                 paths,
-                emulators,
                 background,
                 scanner,
                 installs,
@@ -293,7 +323,11 @@ fn window_icon() -> egui::IconData {
     match image::load_from_memory(png) {
         Ok(image) => {
             let rgba = image.to_rgba8();
-            egui::IconData { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() }
+            egui::IconData {
+                width: rgba.width(),
+                height: rgba.height(),
+                rgba: rgba.into_raw(),
+            }
         }
         Err(error) => {
             tracing::warn!(%error, "icono de ventana no válido");
@@ -461,8 +495,8 @@ pub struct App {
     pub arcade_fallback_active: bool,
     pub current_arcade_engine: Option<ArcadeEngine>,
     pub settings: Settings,
+    pub controls: Controls,
     pub hardware: HardwareProfile,
-    pub host_hwnd: isize,
     /// Plugins instalados (se releen solo cuando cambian).
     pub installed_plugins: Vec<InstalledPlugin>,
     /// Plugins locales privados instalados por el usuario.
@@ -472,11 +506,11 @@ pub struct App {
     pub local_plugin_view: LocalPluginView,
     pub library_view: LibraryView,
     pub settings_view: SettingsView,
+    pub controls_view: ControlsView,
     pub settings_return_screen: Option<Screen>,
     pub ctx: egui::Context,
     pub catalog: Catalog,
     pub paths: Paths,
-    pub emulators: EmulatorsConfig,
     pub background: background::Handle,
     pub scanner: scanner::Handle,
     pub installs: Installs,
@@ -497,7 +531,7 @@ pub struct App {
     pub playing: Option<PlayingState>,
     /// Juego elegido mientras se instalaba su emulador: se abre al terminar.
     pub pending_launch: Option<GameEntry>,
-    /// Reinicio automático al cambiar resolución/API gráfica de PS2 en medio de una partida.
+    /// Reinicio al cambiar la resolución 3D en medio de una partida.
     pub pending_restart: Option<(GameEntry, bool)>,
     pub status: String,
 }
@@ -505,11 +539,6 @@ pub struct App {
 impl Drop for App {
     fn drop(&mut self) {
         if let Some(session) = self.session.take() {
-            if let Some(playing) = &self.playing
-                && let Some(embed) = &playing.embed
-            {
-                let _ = embed.request_graceful_close();
-            }
             session.stop();
         }
     }
@@ -517,7 +546,9 @@ impl Drop for App {
 
 impl std::fmt::Debug for App {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("App").field("screen", &self.screen).finish_non_exhaustive()
+        f.debug_struct("App")
+            .field("screen", &self.screen)
+            .finish_non_exhaustive()
     }
 }
 
@@ -528,7 +559,10 @@ impl App {
             self.counts = self.catalog.count_by_system()?.into_iter().collect();
             if let Screen::System(system) = self.screen {
                 self.games = self.catalog.page(system.id(), "", PAGE_SIZE)?;
-                self.system_view.selected = self.system_view.selected.min(self.games.len().saturating_sub(1));
+                self.system_view.selected = self
+                    .system_view
+                    .selected
+                    .min(self.games.len().saturating_sub(1));
                 self.system_view.save_cache = None;
                 self.system_view.audit_cache = None;
                 if let Some(cid) = self.system_view.confirm_delete
@@ -550,7 +584,10 @@ impl App {
             return;
         }
         let sys_id = self.library_view.system_filter.map(System::id);
-        match self.catalog.query_games(sys_id, &self.library_view.query, PAGE_SIZE) {
+        match self
+            .catalog
+            .query_games(sys_id, &self.library_view.query, PAGE_SIZE)
+        {
             Ok(list) => self.library_view.games = list,
             Err(error) => self.status = error.to_string(),
         }
@@ -616,10 +653,16 @@ impl App {
         let rpcs3_hdd = self.rpcs3_hdd_dir();
         match self.catalog.remove_game(game.id) {
             Ok(Some(removed)) => {
-                if let Err(err) = vault::delete_game_on_disk_in(&self.vault.root, Some(&rpcs3_hdd), &removed) {
-                    self.status = format!("Quitado del catálogo, pero no se pudo borrar el archivo: {err}");
+                if let Err(err) =
+                    vault::delete_game_on_disk_in(&self.vault.root, Some(&rpcs3_hdd), &removed)
+                {
+                    self.status =
+                        format!("Quitado del catálogo, pero no se pudo borrar el archivo: {err}");
                 } else {
-                    let name = titanyx_launcher::detect::clean_display_title(&removed.title, &removed.system);
+                    let name = titanyx_launcher::detect::clean_display_title(
+                        &removed.title,
+                        &removed.system,
+                    );
                     self.status = format!("Juego eliminado: {name}");
                 }
             }
@@ -637,7 +680,10 @@ impl App {
 
     pub fn refresh_installed(&mut self) {
         let dirs = self.paths.install_dirs();
-        self.installed = System::ALL.iter().map(|&s| (s, dirs.installed(s.package()).is_some())).collect();
+        self.installed = System::ALL
+            .iter()
+            .map(|&s| (s, dirs.installed(s.package()).is_some()))
+            .collect();
     }
 
     pub fn count(&self, system: System) -> u32 {
@@ -671,7 +717,12 @@ impl App {
 
     /// Abre un plugin local con filtros opcionales de consola/arquitectura.
     pub fn open_local_plugin(&mut self, id: String, for_system: Option<System>) {
-        let Some(plugin) = self.installed_local_plugins.iter().find(|p| p.manifest.id == id).cloned() else {
+        let Some(plugin) = self
+            .installed_local_plugins
+            .iter()
+            .find(|p| p.manifest.id == id)
+            .cloned()
+        else {
             return;
         };
         let sys_filter = for_system.map(|s| s.id().to_owned());
@@ -690,10 +741,13 @@ impl App {
         self.installed_plugins = self.plugins.store.list();
         self.installed_local_plugins = self.plugins.local_store.list();
         let theme = self.settings.active_theme.as_deref().and_then(|id| {
-            self.installed_plugins.iter().find(|p| p.manifest.id == id).and_then(|p| match p.manifest.kind() {
-                Some(PluginKind::Theme(spec)) => Some(spec.clone()),
-                _ => None,
-            })
+            self.installed_plugins
+                .iter()
+                .find(|p| p.manifest.id == id)
+                .and_then(|p| match p.manifest.kind() {
+                    Some(PluginKind::Theme(spec)) => Some(spec.clone()),
+                    _ => None,
+                })
         });
         if theme.is_none() && self.settings.active_theme.take().is_some() {
             self.settings.save();
@@ -785,11 +839,17 @@ impl App {
     }
 
     pub fn toggle_playing_pause(&mut self) {
-        let Some(p) = self.playing.as_mut() else { return };
+        let Some(p) = self.playing.as_mut() else {
+            return;
+        };
         p.paused = !p.paused;
         let paused = p.paused;
         if let Some(session) = &self.session {
-            session.send(if paused { &ToRunner::Pause } else { &ToRunner::Resume });
+            session.send(if paused {
+                &ToRunner::Pause
+            } else {
+                &ToRunner::Resume
+            });
         }
     }
 
@@ -806,10 +866,13 @@ impl App {
     }
 
     pub fn toggle_playing_fullscreen(&mut self) {
-        let Some(p) = self.playing.as_mut() else { return };
+        let Some(p) = self.playing.as_mut() else {
+            return;
+        };
         p.fullscreen = !p.fullscreen;
         p.fullscreen_bar_revealed = false;
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(p.fullscreen));
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::Fullscreen(p.fullscreen));
     }
 
     pub fn exit_active_game(&mut self) {
@@ -817,27 +880,10 @@ impl App {
             self.screen = Screen::Home;
             return;
         };
-        if session.is_embedded_shm() {
-            if let Some(p) = self.playing.as_mut() {
-                p.closing_since = Some(Instant::now());
-            }
-            session.stop();
-        } else {
-            let sent_close = self
-                .playing
-                .as_ref()
-                .and_then(|p| p.embed.as_ref())
-                .is_some_and(|e| e.request_graceful_close());
-            if let Some(p) = self.playing.as_mut() {
-                p.closing_since = Some(Instant::now());
-                if let Some(e) = p.embed.as_mut() {
-                    e.set_hidden(true);
-                }
-            }
-            if !sent_close {
-                session.stop();
-            }
+        if let Some(p) = self.playing.as_mut() {
+            p.closing_since = Some(Instant::now());
         }
+        session.stop();
     }
 
     pub fn restart_active_game(&mut self) {
@@ -869,26 +915,25 @@ impl App {
             }
             return (false, false);
         }
-        match system.backend() {
-            titanyx_launcher::Backend::Libretro { core } => {
-                let saves = titanyx_ipc::GameSavePaths::for_rom(
-                    &self.paths.saves_dir.join(core),
-                    std::path::Path::new(&game.path),
-                );
-                (saves.auto_state.is_file(), saves.srm.is_file() || saves.slot(1).is_file())
-            }
-            titanyx_launcher::Backend::Standalone(titanyx_launcher::Emulator::Pcsx2) => {
-                let inis = self.paths.emulators_dir.join("pcsx2").join("inis");
-                let has_resume = titanyx_launcher::pcsx2::find_resume_state(
-                    &inis,
-                    std::path::Path::new(&game.path),
-                )
-                .is_some();
-                let mcd = self.paths.emulators_dir.join("pcsx2").join("memcards").join("Mcd001.ps2");
-                (has_resume, mcd.is_file())
-            }
-            _ => (false, false),
-        }
+        let saves = titanyx_ipc::GameSavePaths::for_rom(
+            &self.paths.saves_dir.join(system.core()),
+            std::path::Path::new(&game.path),
+        );
+        let has_card = match system {
+            // Tarjeta de memoria compartida por todos los juegos de PS2.
+            System::Ps2 => self
+                .paths
+                .emulators_dir
+                .join("pcsx2")
+                .join("memcards")
+                .join("Mcd001.ps2")
+                .is_file(),
+            _ => saves.srm.is_file(),
+        };
+        (
+            saves.auto_state.is_file(),
+            has_card || saves.slot(1).is_file(),
+        )
     }
 
     pub fn rpcs3_dir(&self) -> PathBuf {
@@ -896,24 +941,28 @@ impl App {
     }
 
     pub fn rpcs3_hdd_dir(&self) -> PathBuf {
-        titanyx_launcher::rpcs3::hdd_games_dir(&self.rpcs3_dir())
+        ps3::hdd_games_dir(&self.rpcs3_dir())
     }
 
     pub fn shadps4_dir(&self) -> PathBuf {
-        self.paths.emulators_dir.join("shadps4")
+        self.paths.emulators_dir.join("shadPS4")
     }
 
     pub fn has_ps3_firmware(&self) -> bool {
-        titanyx_launcher::rpcs3::is_firmware_installed(&self.rpcs3_dir())
+        ps3::has_firmware(&self.paths.emulators_dir)
     }
 
-    pub fn ps4_sys_modules_status(&self) -> titanyx_launcher::shadps4::SysModulesStatus {
-        titanyx_launcher::shadps4::check_sys_modules(&self.shadps4_dir())
+    pub fn ps4_sys_modules_status(&self) -> ps4::SysModulesStatus {
+        ps4::check_sys_modules(&self.shadps4_dir())
     }
 
     pub fn arcade_core_installed(&self, engine: ArcadeEngine) -> bool {
         match engine.core_name() {
-            Some(core) => self.paths.install_dirs().installed(Package::LibretroCore(core)).is_some(),
+            Some(core) => self
+                .paths
+                .install_dirs()
+                .installed(Package::LibretroCore(core))
+                .is_some(),
             None => true,
         }
     }
@@ -926,9 +975,6 @@ impl App {
     }
 
     pub fn install_ps3_firmware(&mut self) {
-        if !self.is_installed(System::Ps3) {
-            self.installs.request(Package::Rpcs3);
-        }
         self.installs.request(Package::Ps3Firmware);
         self.status = "Descargando firmware oficial de PlayStation 3…".to_owned();
     }
@@ -936,11 +982,30 @@ impl App {
     pub fn install_ps3_pkg_rap_dialog(&mut self) {
         let Some(files) = rfd::FileDialog::new()
             .set_title("Instalar paquete .pkg, licencia .rap o firmware .pup de PS3")
-            .add_filter("Paquetes y licencias PS3", &["pkg", "rap", "pup", "PKG", "RAP", "PUP"])
+            .add_filter(
+                "Paquetes y licencias PS3",
+                &["pkg", "rap", "pup", "PKG", "RAP", "PUP"],
+            )
             .pick_files()
         else {
             return;
         };
+        // Los paquetes los instala RPCS3 en segundo plano; se descarga solo
+        // cuando hace falta.
+        let has_package = files
+            .iter()
+            .any(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pkg")));
+        if has_package
+            && self
+                .paths
+                .install_dirs()
+                .installed(Package::Rpcs3)
+                .is_none()
+        {
+            self.installs.request(Package::Rpcs3);
+            self.status = "Descargando el instalador de paquetes de PS3… vuelve a cargar el .pkg cuando termine".to_owned();
+            return;
+        }
         self.status = "Instalando archivos de PlayStation 3…".to_owned();
         self.vault.import_files(files, Some(System::Ps3));
     }
@@ -953,15 +1018,18 @@ impl App {
         else {
             return;
         };
-        match titanyx_launcher::shadps4::install_sys_modules(&self.shadps4_dir(), &files) {
-            Ok(n) => self.status = format!("{n} módulos PS4 (.sprx) instalados en shadPS4"),
+        match ps4::install_sys_modules(&self.shadps4_dir(), &files) {
+            Ok(n) => self.status = format!("{n} módulos PS4 (.sprx) instalados"),
             Err(err) => self.status = format!("No se pudieron instalar los módulos PS4: {err}"),
         }
     }
 
     pub fn set_game_preferred_core(&mut self, game_id: i64, engine: ArcadeEngine) {
         let core_opt = engine.core_name().map(str::to_owned);
-        if let Err(err) = self.catalog.set_preferred_core(game_id, core_opt.as_deref()) {
+        if let Err(err) = self
+            .catalog
+            .set_preferred_core(game_id, core_opt.as_deref())
+        {
             self.status = format!("No se pudo guardar el motor Arcade: {err}");
             return;
         }
@@ -1016,7 +1084,8 @@ impl App {
     }
 
     pub fn launch(&mut self, game: &GameEntry) {
-        let resume = System::from_id(&game.system).is_some_and(|sys| self.game_save_status(sys, game).0);
+        let resume =
+            System::from_id(&game.system).is_some_and(|sys| self.game_save_status(sys, game).0);
         self.launch_mode(game, resume);
     }
 
@@ -1024,12 +1093,17 @@ impl App {
         if self.session.is_some() {
             return;
         }
-        let Some(system) = System::from_id(&game.system) else { return };
+        let Some(system) = System::from_id(&game.system) else {
+            return;
+        };
         let display_name = titanyx_launcher::detect::clean_display_title(&game.title, &game.system);
         if !self.is_installed(system) {
             self.installs.request(system.package());
             self.pending_launch = Some(game.clone());
-            self.status = format!("Instalando {}… «{display_name}» se abrirá al terminar", system.package().display_name());
+            self.status = format!(
+                "Instalando {}… «{display_name}» se abrirá al terminar",
+                system.package().display_name()
+            );
             return;
         }
 
@@ -1045,7 +1119,10 @@ impl App {
                     if let Some(core) = preferred.core_name() {
                         self.installs.request(Package::LibretroCore(core));
                         self.pending_launch = Some(game.clone());
-                        self.status = format!("Instalando núcleo {}… «{display_name}» se abrirá al terminar", preferred.label());
+                        self.status = format!(
+                            "Instalando núcleo {}… «{display_name}» se abrirá al terminar",
+                            preferred.label()
+                        );
                         return;
                     }
                 }
@@ -1081,18 +1158,22 @@ impl App {
             auto_save_on_exit: self.settings.auto_save_on_exit,
             volume_pct: self.settings.volume,
             muted: self.settings.muted,
-            language_spanish: self.settings.language_spanish,
+            graphics: self.settings.graphics_prefs(&self.hardware),
             core_override: None,
             core_options: Vec::new(),
-            game_serial: game.serial.clone(),
-            pcsx2_perf: Some(self.settings.pcsx2_performance_config(&self.hardware)),
-            rpcs3_perf: Some(self.settings.rpcs3_performance_config(&self.hardware)),
-            shadps4_perf: Some(self.settings.shadps4_performance_config(&self.hardware)),
+            gamepad_maps: self.controls.gamepad_maps(system),
+            keyboard_players: self.controls.keyboard_players(system),
+            port_device: (system == System::Wii).then(|| self.controls.wii_controller().device()),
         };
         self.launch_with_options_internal(system, game, &display_name, options);
     }
 
-    fn launch_with_arcade_engine(&mut self, game: &GameEntry, resume_state: bool, engine: ArcadeEngine) {
+    fn launch_with_arcade_engine(
+        &mut self,
+        game: &GameEntry,
+        resume_state: bool,
+        engine: ArcadeEngine,
+    ) {
         let display_name = titanyx_launcher::detect::clean_display_title(&game.title, &game.system);
         self.current_arcade_engine = Some(engine);
         let options = LaunchOptions {
@@ -1101,13 +1182,12 @@ impl App {
             auto_save_on_exit: self.settings.auto_save_on_exit,
             volume_pct: self.settings.volume,
             muted: self.settings.muted,
-            language_spanish: self.settings.language_spanish,
+            graphics: self.settings.graphics_prefs(&self.hardware),
             core_override: engine.core_name().map(str::to_owned),
             core_options: engine.core_options(),
-            game_serial: game.serial.clone(),
-            pcsx2_perf: None,
-            rpcs3_perf: None,
-            shadps4_perf: None,
+            gamepad_maps: self.controls.gamepad_maps(System::Arcade),
+            keyboard_players: self.controls.keyboard_players(System::Arcade),
+            port_device: None,
         };
         self.launch_with_options_internal(System::Arcade, game, &display_name, options);
     }
@@ -1121,30 +1201,18 @@ impl App {
     ) {
         let ctx = self.ctx.clone();
         let notify = Arc::new(move || ctx.request_repaint());
-        match titanyx_launcher::launch_with_config(
-            system,
-            game.path.as_ref(),
-            &self.paths,
-            &self.emulators,
-            &options,
-            notify,
-        ) {
+        match titanyx_launcher::launch(system, game.path.as_ref(), &self.paths, &options, notify) {
             Ok(session) => {
                 // Mientras se juega, el launcher suelta carátulas y pausa el scraper.
                 self.thumbnails.clear();
                 self.background.pause();
                 self.gamepad.suspend();
-                let embed = if session.is_embedded_shm() {
-                    None
-                } else {
-                    Some(embed::EmbeddedViewport::new(self.host_hwnd, session.pid))
-                };
                 self.playing = Some(PlayingState::new(
                     game.clone(),
                     system,
                     display_name.to_owned(),
                     self.settings.video_filter,
-                    embed,
+                    self.controls.game_keyboard(system),
                 ));
                 self.screen = Screen::Playing;
                 self.status = if options.resume_state {
@@ -1154,59 +1222,57 @@ impl App {
                 };
                 self.session = Some(session);
             }
-            Err(titanyx_launcher::LaunchError::MissingBios(bios_dir)) => self.ask_ps2_bios(&bios_dir, game),
-            Err(titanyx_launcher::LaunchError::MissingPs3Firmware) => {
+            Err(LaunchError::MissingBios(bios_dir)) => self.ask_ps2_bios(&bios_dir, game),
+            Err(LaunchError::MissingPs3Firmware) => {
                 self.pending_launch = Some(game.clone());
                 self.install_ps3_firmware();
-                self.status = format!("Instalando firmware oficial PS3… «{display_name}» se abrirá al terminar");
-            }
-            Err(titanyx_launcher::LaunchError::InvalidPs3Iso(msg)) => {
-                self.status = msg;
+                self.status = format!(
+                    "Instalando firmware oficial PS3… «{display_name}» se abrirá al terminar"
+                );
             }
             Err(error) => self.status = error.to_string(),
         }
     }
 
     pub fn has_ps2_bios(&self) -> bool {
-        let inis = self.paths.emulators_dir.join("pcsx2").join("inis");
-        let bios_dir = titanyx_launcher::pcsx2::bios_dir(&inis);
-        titanyx_launcher::pcsx2::find_bios(&inis, &bios_dir).is_some()
+        ps2::find_bios(&ps2::bios_dir(&self.paths.emulators_dir)).is_some()
     }
 
     pub fn install_ps2_bios_dialog(&mut self) {
-        let inis = self.paths.emulators_dir.join("pcsx2").join("inis");
-        let bios_dir = titanyx_launcher::pcsx2::bios_dir(&inis);
+        let bios_dir = ps2::bios_dir(&self.paths.emulators_dir);
         let Some(file) = rfd::FileDialog::new()
             .set_title("Elige tu BIOS de PS2 (.bin, .rom, .zip o .7z)")
-            .add_filter("BIOS de PS2", &["bin", "rom", "rom0", "zip", "7z", "BIN", "ROM", "ZIP", "7Z"])
+            .add_filter(
+                "BIOS de PS2",
+                &["bin", "rom", "rom0", "zip", "7z", "BIN", "ROM", "ZIP", "7Z"],
+            )
             .add_filter("Todos los archivos", &["*"])
             .pick_file()
         else {
             return;
         };
-        match titanyx_launcher::pcsx2::install_bios(&file, &bios_dir) {
-            Ok(name) => {
-                let _ = titanyx_launcher::pcsx2::write_frontend_config(&inis, &name);
-                self.status = format!("BIOS de PS2 ({name}) instalada y lista para jugar");
-            }
+        match ps2::install_bios(&file, &bios_dir) {
+            Ok(name) => self.status = format!("BIOS de PS2 ({name}) instalada y lista para jugar"),
             Err(error) => self.status = format!("No se pudo usar esa BIOS: {error}"),
         }
     }
 
     /// La BIOS de PS2 la aporta el usuario (Titanyx nunca la descarga). Se copia
-    /// una vez a la carpeta de PCSX2 (acepta `.bin`, `.rom`, `.zip` o `.7z`) y el
-    /// juego se abre sin pasar por su interfaz.
+    /// una vez (acepta `.bin`, `.rom`, `.zip` o `.7z`) y se abre el juego.
     fn ask_ps2_bios(&mut self, bios_dir: &std::path::Path, game: &GameEntry) {
         let Some(file) = rfd::FileDialog::new()
             .set_title("PS2 necesita una BIOS: elige el archivo (.bin, .rom, .zip o .7z)")
-            .add_filter("BIOS de PS2", &["bin", "rom", "rom0", "zip", "7z", "BIN", "ROM", "ZIP", "7Z"])
+            .add_filter(
+                "BIOS de PS2",
+                &["bin", "rom", "rom0", "zip", "7z", "BIN", "ROM", "ZIP", "7Z"],
+            )
             .add_filter("Todos los archivos", &["*"])
             .pick_file()
         else {
             self.status = "PS2 necesita una BIOS (p. ej. SCPH-70012.bin, .rom o .zip). Cárgalo con «+ Cargar BIOS».".to_owned();
             return;
         };
-        match titanyx_launcher::pcsx2::install_bios(&file, bios_dir) {
+        match ps2::install_bios(&file, bios_dir) {
             Ok(name) => {
                 self.status = format!("BIOS de PS2 ({name}) guardada en Titanyx");
                 self.launch(game);
@@ -1249,14 +1315,25 @@ impl App {
                 SessionEvent::Runner(FromRunner::StateLoaded { slot }) => {
                     self.status = format!("Progreso cargado desde la ranura {slot}");
                 }
-                SessionEvent::Runner(FromRunner::Error(error)) => self.status = error,
+                SessionEvent::Runner(FromRunner::Error(error)) => {
+                    if let Some(p) = self.playing.as_mut() {
+                        p.last_error = Some(error.clone());
+                    }
+                    self.status = error;
+                }
                 SessionEvent::Runner(FromRunner::Exited) => {}
                 SessionEvent::Exited(status) => {
                     finished = true;
                     exit_code = status.and_then(|s| s.code());
                     self.status = match exit_code {
                         Some(0) | None => "Juego cerrado".to_owned(),
-                        Some(code) => format!("El emulador terminó con código {code}"),
+                        Some(code) => self
+                            .playing
+                            .as_mut()
+                            .and_then(|p| p.last_error.take())
+                            .unwrap_or_else(|| {
+                                format!("La partida se cerró de forma inesperada (código {code})")
+                            }),
                     };
                 }
             }
@@ -1281,7 +1358,10 @@ impl App {
                 self.session = None;
                 self.playing = None;
                 self.arcade_fallback_active = true;
-                self.status = format!("Motor incompatibilidad detectada · Probando {}…", next_engine.label());
+                self.status = format!(
+                    "Motor incompatibilidad detectada · Probando {}…",
+                    next_engine.label()
+                );
                 self.launch_with_arcade_engine(&game, false, next_engine);
                 return;
             }
@@ -1293,7 +1373,8 @@ impl App {
             self.arcade_fallback_active = false;
             self.current_arcade_engine = None;
             if was_fullscreen {
-                self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
             }
             self.background.resume();
             self.gamepad.resume();
@@ -1322,7 +1403,10 @@ impl App {
                         0 => "Tu biblioteca está lista · Carga o descarga un juego".to_owned(),
                         1 => "Biblioteca al día · 1 juego guardado".to_owned(),
                         n if report.added_or_changed > 0 => {
-                            format!("Biblioteca al día · {n} juegos ({} nuevos)", report.added_or_changed)
+                            format!(
+                                "Biblioteca al día · {n} juegos ({} nuevos)",
+                                report.added_or_changed
+                            )
                         }
                         n => format!("Biblioteca al día · {n} juegos listos"),
                     };
@@ -1352,7 +1436,10 @@ impl App {
             }
         }
         if !self.arcade_dats_reloaded
-            && matches!(self.installs.state(Package::ArcadeDats), Some(InstallState::Done(_)))
+            && matches!(
+                self.installs.state(Package::ArcadeDats),
+                Some(InstallState::Done(_))
+            )
         {
             self.arcade_dats_reloaded = true;
             self.system_view.audit_cache = None;
@@ -1381,15 +1468,23 @@ impl App {
             } else if let Some(system) = System::from_id(&game.system)
                 && let Some(InstallState::Failed(error)) = self.installs.state(system.package())
             {
-                self.status = format!("No se pudo instalar {}: {error}", system.package().display_name());
+                self.status = format!(
+                    "No se pudo instalar {}: {error}",
+                    system.package().display_name()
+                );
                 self.pending_launch = None;
             }
         }
-        if self.pending_launch.as_ref().is_some_and(|g| g.system == System::Arcade.id()) {
+        if self
+            .pending_launch
+            .as_ref()
+            .is_some_and(|g| g.system == System::Arcade.id())
+        {
             let game = self.pending_launch.as_ref().cloned().unwrap();
-            let pref = game.preferred_core.as_deref().and_then(|c| {
-                ArcadeEngine::from_id(c).core_name()
-            });
+            let pref = game
+                .preferred_core
+                .as_deref()
+                .and_then(|c| ArcadeEngine::from_id(c).core_name());
             if let Some(core) = pref {
                 match self.installs.state(Package::LibretroCore(core)) {
                     Some(InstallState::Done(_)) => {
@@ -1414,6 +1509,9 @@ impl App {
         if self.ctx.current_pass_index() > 0 {
             return Vec::new();
         }
+        if self.poll_control_capture() {
+            return Vec::new();
+        }
         let focused = self.ctx.input(|i| i.viewport().focused.unwrap_or(true));
         let mut navs = nav::keyboard(&self.ctx);
         navs.extend(self.gamepad.poll(focused));
@@ -1422,7 +1520,8 @@ impl App {
         }
         // Sondeo del mando: ~30 Hz solo con la ventana en primer plano.
         if focused && self.gamepad.is_active() {
-            self.ctx.request_repaint_after(std::time::Duration::from_millis(33));
+            self.ctx
+                .request_repaint_after(std::time::Duration::from_millis(33));
         }
         navs
     }
@@ -1499,24 +1598,36 @@ impl eframe::App for App {
         }
 
         let is_playing = self.screen == Screen::Playing && self.playing.is_some();
-        let navs = if is_playing { Vec::new() } else { self.navigation() };
+        let navs = if is_playing {
+            Vec::new()
+        } else {
+            self.navigation()
+        };
 
         // Barra superior: siempre de 48 px, salvo en pantalla completa durante juego (aparece al acercar el ratón arriba).
         let show_titlebar = !is_playing
-            || self.playing.as_ref().is_none_or(|p| !p.fullscreen || p.fullscreen_bar_revealed || p.show_settings || p.paused);
+            || self.playing.as_ref().is_none_or(|p| {
+                !p.fullscreen || p.fullscreen_bar_revealed || p.show_settings || p.paused
+            });
         if show_titlebar {
             let live_fps = if self.settings.show_fps {
-                self.session.as_ref().and_then(|s| s.shm.as_ref()).map(|shm| shm.fps())
+                self.session
+                    .as_ref()
+                    .and_then(|s| s.shm.as_ref())
+                    .map(|shm| shm.fps())
             } else {
                 None
             };
-            let is_libretro = self.session.as_ref().is_some_and(|s| s.is_embedded_shm());
             let upd_state = self.updater.state();
             let upd_pill_text: Option<(String, bool)> = match &upd_state {
-                UpdateState::Available(info) => Some((format!("Actualizar v{}", info.version), true)),
+                UpdateState::Available(info) => {
+                    Some((format!("Actualizar v{}", info.version), true))
+                }
                 UpdateState::Downloading { done, total, .. } => {
                     let lbl = match total {
-                        Some(t) if *t > 0 => format!("Actualizando {}%", (*done * 100 / *t).min(100)),
+                        Some(t) if *t > 0 => {
+                            format!("Actualizando {}%", (*done * 100 / *t).min(100))
+                        }
                         _ => "Descargando…".to_owned(),
                     };
                     Some((lbl, true))
@@ -1525,13 +1636,11 @@ impl eframe::App for App {
                 _ => None,
             };
             let upd_ref = upd_pill_text.as_ref().map(|(s, h)| (s.as_str(), *h));
-            let tb_action = if is_playing
-                && let Some(p) = self.playing.as_ref()
-            {
+            let tb_action = if is_playing && let Some(p) = self.playing.as_ref() {
                 let info = PlayingTitlebar {
                     game_title: &p.display_title,
                     system: p.system,
-                    is_libretro,
+                    save_states: p.system.has_save_states(),
                     paused: p.paused,
                     fps: live_fps,
                     settings_open: p.show_settings,
@@ -1551,7 +1660,7 @@ impl eframe::App for App {
                     }
                     _ => {
                         self.open_settings();
-                        self.settings_view.tab = ui::settings::SettingsTab::ControlsBios;
+                        self.settings_view.tab = SettingsTab::System;
                     }
                 },
                 TitlebarAction::ExitGame => self.exit_active_game(),
@@ -1583,15 +1692,49 @@ impl eframe::App for App {
                 self.scan_status.clone()
             };
             let hints: &[(&str, &str)] = if self.show_library {
-                &[("D-Pad", "Navegar"), ("LB/RB", "Filtro"), ("A", "Jugar/Acción"), ("Y", "Eliminar"), ("B", "Cerrar")]
+                &[
+                    ("D-Pad", "Navegar"),
+                    ("LB/RB", "Filtro"),
+                    ("A", "Jugar/Acción"),
+                    ("Y", "Eliminar"),
+                    ("B", "Cerrar"),
+                ]
             } else {
                 match &self.screen {
                     Screen::Home => &[("D-Pad", "Mover"), ("A", "Abrir"), ("B", "Atrás")],
-                    Screen::System(_) => &[("D-Pad", "Navegar"), ("A", "Seleccionar"), ("Y", "Eliminar"), ("B", "Atrás")],
-                    Screen::Settings => &[("D-Pad", "Mover"), ("LB/RB", "Pestaña"), ("A", "Cambiar"), ("B", "Atrás")],
-                    Screen::Plugins => &[("D-Pad", "Lista"), ("LB/RB", "Pestaña"), ("A", "Acción"), ("Y", "Quitar"), ("B", "Atrás")],
+                    Screen::System(_) => &[
+                        ("D-Pad", "Navegar"),
+                        ("A", "Seleccionar"),
+                        ("Y", "Eliminar"),
+                        ("B", "Atrás"),
+                    ],
+                    Screen::Settings if self.settings_view.tab == SettingsTab::Controls => &[
+                        ("D-Pad", "Mover"),
+                        ("LB/RB", "Pestaña"),
+                        ("A", "Asignar"),
+                        ("Y", "Quitar"),
+                        ("B", "Atrás"),
+                    ],
+                    Screen::Settings => &[
+                        ("D-Pad", "Mover"),
+                        ("LB/RB", "Pestaña"),
+                        ("A", "Cambiar"),
+                        ("B", "Atrás"),
+                    ],
+                    Screen::Plugins => &[
+                        ("D-Pad", "Lista"),
+                        ("LB/RB", "Pestaña"),
+                        ("A", "Acción"),
+                        ("Y", "Quitar"),
+                        ("B", "Atrás"),
+                    ],
                     Screen::Catalog(_) => &[("D-Pad", "Lista"), ("A", "Descargar"), ("B", "Atrás")],
-                    Screen::LocalPlugin(_) => &[("D-Pad", "Navegar"), ("LB/RB", "Consola"), ("A", "Descargar/Elegir"), ("B", "Atrás")],
+                    Screen::LocalPlugin(_) => &[
+                        ("D-Pad", "Navegar"),
+                        ("LB/RB", "Consola"),
+                        ("A", "Descargar/Elegir"),
+                        ("B", "Atrás"),
+                    ],
                     Screen::Playing => &[],
                 }
             };
@@ -1625,11 +1768,13 @@ fn spawn_reload_arcade_dats(
     let dir = system_dir.to_path_buf();
     let dst = Arc::clone(slot);
     let ctx = ctx.clone();
-    let _ = std::thread::Builder::new().name("arcade-dats".into()).spawn(move || {
-        let index = ArcadeDatIndex::load_or_build(&dir).map(Arc::new);
-        if let Ok(mut guard) = dst.lock() {
-            *guard = index;
-        }
-        ctx.request_repaint();
-    });
+    let _ = std::thread::Builder::new()
+        .name("arcade-dats".into())
+        .spawn(move || {
+            let index = ArcadeDatIndex::load_or_build(&dir).map(Arc::new);
+            if let Ok(mut guard) = dst.lock() {
+                *guard = index;
+            }
+            ctx.request_repaint();
+        });
 }

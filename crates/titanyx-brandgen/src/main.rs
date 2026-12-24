@@ -22,7 +22,8 @@ fn main() -> anyhow::Result<()> {
     let out = root.join("assets/brand/generated");
     std::fs::create_dir_all(&out)?;
 
-    let svg = std::fs::read(&svg_path).with_context(|| format!("no se pudo leer {}", svg_path.display()))?;
+    let svg = std::fs::read(&svg_path)
+        .with_context(|| format!("no se pudo leer {}", svg_path.display()))?;
     let tree = usvg::Tree::from_data(&svg, &usvg::Options::default(), &usvg::Resolvers::default())?;
 
     let mut icon_dir = ico::IconDir::new(ico::ResourceType::Icon);
@@ -67,5 +68,8 @@ fn unpremultiplied_rgba(pixmap: &tiny_skia::Pixmap) -> Vec<u8> {
 }
 
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap_or_else(|_| PathBuf::from("."))
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from("."))
 }

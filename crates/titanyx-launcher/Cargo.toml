@@ -1,6 +1,6 @@
 [package]
 name = "titanyx-launcher"
-description = "Sistemas, backends (libretro o standalone), sesiones de juego e IPC"
+description = "Sistemas, núcleos y opciones, sesiones de juego e IPC"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,13 +13,10 @@ titanyx-library.workspace = true
 titanyx-installer.workspace = true
 interprocess.workspace = true
 crossbeam-channel.workspace = true
-# Solo el subsistema de gamepads, y solo durante el sondeo previo al lanzamiento.
-sdl3.workspace = true
 directories.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 postcard.workspace = true
-toml.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 walkdir.workspace = true

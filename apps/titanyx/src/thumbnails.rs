@@ -11,17 +11,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use titanyx_library::GameEntry;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use lru::LruCache;
+use titanyx_library::GameEntry;
 use tokio::sync::Semaphore;
 
 const THUMB_HEIGHT: u32 = 256;
 const REMOTE_THUMB_HEIGHT: u32 = 144;
 const MAX_REMOTE_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-const REMOTE_USER_AGENT: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const REMOTE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 pub struct ThumbnailCache {
     textures: LruCache<i64, egui::TextureHandle>,
@@ -31,14 +30,19 @@ pub struct ThumbnailCache {
 
 impl std::fmt::Debug for ThumbnailCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ThumbnailCache").field("textures", &self.textures.len()).finish()
+        f.debug_struct("ThumbnailCache")
+            .field("textures", &self.textures.len())
+            .finish()
     }
 }
 
 impl ThumbnailCache {
     pub fn new(capacity: usize) -> Self {
         let capacity = NonZeroUsize::new(capacity).unwrap_or(NonZeroUsize::MIN);
-        Self { textures: LruCache::new(capacity), failed: LruCache::new(capacity) }
+        Self {
+            textures: LruCache::new(capacity),
+            failed: LruCache::new(capacity),
+        }
     }
 
     pub fn clear(&mut self) {
@@ -54,7 +58,8 @@ impl ThumbnailCache {
         if !self.textures.contains(&game.id) {
             match load_from_path(path, THUMB_HEIGHT) {
                 Some(image) => {
-                    let handle = ctx.load_texture(format!("boxart-{}", game.id), image, Default::default());
+                    let handle =
+                        ctx.load_texture(format!("boxart-{}", game.id), image, Default::default());
                     self.textures.put(game.id, handle);
                 }
                 None => {
@@ -91,12 +96,17 @@ impl RemoteThumbCache {
         let (req_tx, req_rx) = crossbeam_channel::bounded::<String>(128);
         let (res_tx, res_rx) = crossbeam_channel::unbounded::<(String, Option<egui::ColorImage>)>();
 
-        let _ = std::thread::Builder::new().name("remote-thumbs".into()).spawn(move || {
-            let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-                return;
-            };
-            runtime.block_on(run_remote_worker(cache_dir, req_rx, res_tx, ctx));
-        });
+        let _ = std::thread::Builder::new()
+            .name("remote-thumbs".into())
+            .spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                runtime.block_on(run_remote_worker(cache_dir, req_rx, res_tx, ctx));
+            });
 
         Self {
             textures: LruCache::new(capacity),
@@ -165,8 +175,15 @@ async fn run_remote_worker(
     });
 
     while let Some(url) = async_rx.recv().await {
-        let Ok(permit) = permits.clone().acquire_owned().await else { break };
-        let (client, cache_dir, res_tx, ctx) = (client.clone(), cache_dir.clone(), res_tx.clone(), ctx.clone());
+        let Ok(permit) = permits.clone().acquire_owned().await else {
+            break;
+        };
+        let (client, cache_dir, res_tx, ctx) = (
+            client.clone(),
+            cache_dir.clone(),
+            res_tx.clone(),
+            ctx.clone(),
+        );
         tokio::spawn(async move {
             let img = fetch_or_load_remote(&client, &cache_dir, &url).await;
             drop(permit);
@@ -192,7 +209,9 @@ async fn fetch_or_load_remote(
         return Some(img);
     }
 
-    let mut req = client.get(url).header("Accept", "image/avif,image/webp,image/png,image/jpeg,*/*");
+    let mut req = client
+        .get(url)
+        .header("Accept", "image/avif,image/webp,image/png,image/jpeg,*/*");
     if let Ok(parsed) = url::Url::parse(url)
         && let Some(host) = parsed.host_str()
     {
@@ -202,12 +221,18 @@ async fn fetch_or_load_remote(
     if !resp.status().is_success() {
         return None;
     }
-    if let Some(ct) = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok())
+    if let Some(ct) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
         && (ct.starts_with("text/") || ct.contains("html"))
     {
         return None;
     }
-    if resp.content_length().is_some_and(|n| n as usize > MAX_REMOTE_IMAGE_BYTES) {
+    if resp
+        .content_length()
+        .is_some_and(|n| n as usize > MAX_REMOTE_IMAGE_BYTES)
+    {
         return None;
     }
     let bytes = resp.bytes().await.ok()?;
@@ -223,13 +248,18 @@ async fn fetch_or_load_remote(
 }
 
 fn load_from_path(path: &str, max_height: u32) -> Option<egui::ColorImage> {
-    let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
     let image = reader.decode().ok()?;
     Some(to_color_image(image, max_height))
 }
 
 fn decode_bytes(bytes: &[u8], max_height: u32) -> Option<egui::ColorImage> {
-    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
     let image = reader.decode().ok()?;
     Some(to_color_image(image, max_height))
 }

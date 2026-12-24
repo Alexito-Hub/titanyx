@@ -128,10 +128,14 @@ impl Catalog {
         conn.execute_batch(SCHEMA_V0)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version < 1 {
-            conn.execute_batch(&format!("BEGIN; {MIGRATION_V1} PRAGMA user_version = 1; COMMIT;"))?;
+            conn.execute_batch(&format!(
+                "BEGIN; {MIGRATION_V1} PRAGMA user_version = 1; COMMIT;"
+            ))?;
         }
         if version < 2 {
-            conn.execute_batch(&format!("BEGIN; {MIGRATION_V2} PRAGMA user_version = 2; COMMIT;"))?;
+            conn.execute_batch(&format!(
+                "BEGIN; {MIGRATION_V2} PRAGMA user_version = 2; COMMIT;"
+            ))?;
         }
         Ok(Self { conn })
     }
@@ -144,21 +148,27 @@ impl Catalog {
             return Ok(0);
         }
         let tables: Vec<String> = {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")?;
-            stmt.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?
+            let mut stmt = self.conn.prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            )?;
+            stmt.query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?
         };
         let mut changed = 0;
         let tx = self.conn.unchecked_transaction()?;
         for table in tables {
             let columns: Vec<String> = {
-                let mut stmt = tx.prepare(&format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\"")))?;
-                stmt.query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?
-                    .filter_map(Result::ok)
-                    .filter(|(_, kind)| kind.is_empty() || kind.to_ascii_uppercase().contains("TEXT"))
-                    .map(|(name, _)| name)
-                    .collect()
+                let mut stmt = tx.prepare(&format!(
+                    "PRAGMA table_info(\"{}\")",
+                    table.replace('"', "\"\"")
+                ))?;
+                stmt.query_map([], |row| {
+                    Ok((row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+                })?
+                .filter_map(Result::ok)
+                .filter(|(_, kind)| kind.is_empty() || kind.to_ascii_uppercase().contains("TEXT"))
+                .map(|(name, _)| name)
+                .collect()
             };
             for column in columns {
                 let (t, c) = (table.replace('"', "\"\""), column.replace('"', "\"\""));
@@ -179,9 +189,13 @@ impl Catalog {
     // --- Carpetas ------------------------------------------------------------
 
     pub fn folders(&self) -> Result<Vec<PathBuf>, LibraryError> {
-        let mut stmt = self.conn.prepare_cached("SELECT path FROM folders ORDER BY path")?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path FROM folders ORDER BY path")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        Ok(rows.map(|r| r.map(PathBuf::from)).collect::<Result<_, _>>()?)
+        Ok(rows
+            .map(|r| r.map(PathBuf::from))
+            .collect::<Result<_, _>>()?)
     }
 
     /// Devuelve `false` si la carpeta ya estaba.
@@ -196,8 +210,11 @@ impl Catalog {
     /// Quita la carpeta y sus juegos del catálogo (no toca el disco).
     pub fn remove_folder(&self, folder: &Path) -> Result<usize, LibraryError> {
         let folder = folder.to_string_lossy();
-        let removed = self.conn.execute("DELETE FROM games WHERE folder = ?1", params![folder])?;
-        self.conn.execute("DELETE FROM folders WHERE path = ?1", params![folder])?;
+        let removed = self
+            .conn
+            .execute("DELETE FROM games WHERE folder = ?1", params![folder])?;
+        self.conn
+            .execute("DELETE FROM folders WHERE path = ?1", params![folder])?;
         Ok(removed)
     }
 
@@ -214,8 +231,15 @@ impl Catalog {
         mut on_progress: impl FnMut(&ScanReport),
     ) -> Result<ScanReport, LibraryError> {
         let folder_key = root.to_string_lossy().into_owned();
-        let scan_id: i64 = self.conn.query_row("SELECT COALESCE(MAX(seen_scan), 0) + 1 FROM games", [], |r| r.get(0))?;
-        let mut report = ScanReport { folder: root.to_path_buf(), ..Default::default() };
+        let scan_id: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(seen_scan), 0) + 1 FROM games",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut report = ScanReport {
+            folder: root.to_path_buf(),
+            ..Default::default()
+        };
         let mut consumed: HashSet<PathBuf> = HashSet::new();
         let mut pending = 0u32;
 
@@ -240,7 +264,11 @@ impl Catalog {
                 }
             } else if entry.file_type().is_file() {
                 report.files_seen += 1;
-                if consumed.contains(path) { None } else { classifier.classify_file(path) }
+                if consumed.contains(path) {
+                    None
+                } else {
+                    classifier.classify_file(path)
+                }
             } else {
                 None
             };
@@ -271,7 +299,12 @@ impl Catalog {
     // --- Consultas -------------------------------------------------------------
 
     /// Paginación por cursor (keyset): coste constante aunque haya 50 000 juegos.
-    pub fn page(&self, system: &str, after_title: &str, limit: u32) -> Result<Vec<GameEntry>, LibraryError> {
+    pub fn page(
+        &self,
+        system: &str,
+        after_title: &str,
+        limit: u32,
+    ) -> Result<Vec<GameEntry>, LibraryError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, system, path, title, size, crc32, boxart, serial, preferred_core FROM games
              WHERE system = ?1 AND title > ?2 ORDER BY title LIMIT ?3",
@@ -328,9 +361,11 @@ impl Catalog {
 
     /// Espacio total ocupado por los juegos catalogados en bytes.
     pub fn total_storage_bytes(&self) -> Result<u64, LibraryError> {
-        let total: i64 = self
-            .conn
-            .query_row("SELECT COALESCE(SUM(size), 0) FROM games", [], |row| row.get(0))?;
+        let total: i64 =
+            self.conn
+                .query_row("SELECT COALESCE(SUM(size), 0) FROM games", [], |row| {
+                    row.get(0)
+                })?;
         Ok(total.max(0) as u64)
     }
 
@@ -345,7 +380,8 @@ impl Catalog {
             )
             .optional()?;
         if entry.is_some() {
-            self.conn.execute("DELETE FROM games WHERE id = ?1", params![id])?;
+            self.conn
+                .execute("DELETE FROM games WHERE id = ?1", params![id])?;
         }
         Ok(entry)
     }
@@ -360,7 +396,9 @@ impl Catalog {
     }
 
     pub fn count_by_system(&self) -> Result<Vec<(String, u32)>, LibraryError> {
-        let mut stmt = self.conn.prepare_cached("SELECT system, COUNT(*) FROM games GROUP BY system")?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT system, COUNT(*) FROM games GROUP BY system")?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -375,12 +413,52 @@ impl Catalog {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn mark_scraped(&self, id: i64, boxart: Option<&str>, now_unix: i64) -> Result<(), LibraryError> {
+    pub fn mark_scraped(
+        &self,
+        id: i64,
+        boxart: Option<&str>,
+        now_unix: i64,
+    ) -> Result<(), LibraryError> {
         self.conn.execute(
             "UPDATE games SET boxart = ?2, scraped_at = ?3 WHERE id = ?1",
             params![id, boxart, now_unix],
         )?;
         Ok(())
+    }
+
+    /// Olvida las carátulas heredadas de un juego ya borrado. Antes se
+    /// guardaban como `<id>.png` y SQLite reutiliza los `id`: si el fichero es
+    /// anterior al propio juego, no puede ser suyo.
+    pub fn reset_inherited_boxart(&self) -> Result<usize, LibraryError> {
+        let rows: Vec<(i64, i64, String)> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, mtime, boxart FROM games WHERE boxart IS NOT NULL")?;
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let mut count = 0;
+        for (id, game_mtime, boxart) in rows {
+            let cover = Path::new(&boxart);
+            if cover
+                .file_stem()
+                .is_none_or(|stem| stem.to_string_lossy() != id.to_string())
+            {
+                continue;
+            }
+            let cover_mtime = std::fs::metadata(cover)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64);
+            if cover_mtime < game_mtime {
+                count += self.conn.execute(
+                    "UPDATE games SET boxart = NULL, scraped_at = NULL WHERE id = ?1",
+                    params![id],
+                )?;
+            }
+        }
+        Ok(count)
     }
 
     /// Reencola los juegos que aún no tienen carátula en disco para reintentarlos con el scraper actual.
@@ -393,8 +471,22 @@ impl Catalog {
     }
 }
 
+/// Nombre de fichero (sin extensión) de la carátula de un juego: `id` más un
+/// resumen FNV-1a de su ruta, para que dos juegos nunca compartan carátula.
+pub fn boxart_stem(id: i64, path: &str) -> String {
+    let hash = path.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    format!("{id}-{hash:08x}")
+}
+
 /// Inserta o actualiza; devuelve `true` si el juego es nuevo o cambió.
-fn upsert_game(tx: &rusqlite::Transaction<'_>, game: &Detected, folder: &str, scan_id: i64) -> Result<bool, LibraryError> {
+fn upsert_game(
+    tx: &rusqlite::Transaction<'_>,
+    game: &Detected,
+    folder: &str,
+    scan_id: i64,
+) -> Result<bool, LibraryError> {
     let meta = std::fs::metadata(&game.launch_path)?;
     let extra_bytes: u64 = game
         .consumes
@@ -403,7 +495,10 @@ fn upsert_game(tx: &rusqlite::Transaction<'_>, game: &Detected, folder: &str, sc
         .sum();
     let total_bytes = meta.len().saturating_add(extra_bytes);
     let size = total_bytes as i64;
-    let mtime = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let mtime = meta
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
     let path = game.launch_path.to_string_lossy();
 
     let unchanged: Option<(i64, String, Option<String>)> = tx
@@ -421,11 +516,18 @@ fn upsert_game(tx: &rusqlite::Transaction<'_>, game: &Detected, folder: &str, sc
             )?;
             return Ok(true);
         }
-        tx.execute("UPDATE games SET seen_scan = ?2, folder = ?3 WHERE id = ?1", params![id, scan_id, folder])?;
+        tx.execute(
+            "UPDATE games SET seen_scan = ?2, folder = ?3 WHERE id = ?1",
+            params![id, scan_id, folder],
+        )?;
         return Ok(false);
     }
 
-    let hashes = if meta.len() <= HASH_LIMIT { Some(hash_file(&game.launch_path)?) } else { None };
+    let hashes = if meta.len() <= HASH_LIMIT {
+        Some(hash_file(&game.launch_path)?)
+    } else {
+        None
+    };
     tx.execute(
         "INSERT INTO games (system, path, size, mtime, crc32, sha1, title, serial, folder, seen_scan)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -469,11 +571,18 @@ fn sort_key(path: &Path) -> (bool, std::ffi::OsString) {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("cue") || e.eq_ignore_ascii_case("m3u"));
-    (!is_index, path.file_name().map(|n| n.to_ascii_lowercase()).unwrap_or_default())
+    (
+        !is_index,
+        path.file_name()
+            .map(|n| n.to_ascii_lowercase())
+            .unwrap_or_default(),
+    )
 }
 
 fn unix_now() -> i64 {
-    std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 #[cfg(test)]
@@ -496,8 +605,42 @@ mod tests {
                 "bin" => ("bin-suelto", vec![]),
                 _ => return None,
             };
-            Some(Detected { system: system.into(), title, serial: None, launch_path: file.to_path_buf(), consumes })
+            Some(Detected {
+                system: system.into(),
+                title,
+                serial: None,
+                launch_path: file.to_path_buf(),
+                consumes,
+            })
         }
+    }
+
+    /// Un juego nuevo no hereda la carátula de otro borrado que tenía su `id`.
+    #[test]
+    fn forgets_covers_inherited_from_deleted_games() {
+        let dir = std::env::temp_dir().join(format!("titanyx-cover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let catalog = Catalog::open(&dir.join("library.sqlite")).unwrap();
+        let far_future = unix_now() + 1_000_000;
+        for (id, mtime) in [(1, 0), (2, far_future)] {
+            let cover = dir.join(format!("{id}.png"));
+            std::fs::write(&cover, b"png").unwrap();
+            catalog
+                .conn
+                .execute(
+                    "INSERT INTO games (id, system, path, size, mtime, title, boxart, scraped_at)
+                     VALUES (?1, 'arcade', ?2, 1, ?3, 'x', ?4, 5)",
+                    params![id, format!("juego-{id}"), mtime, cover.to_string_lossy()],
+                )
+                .unwrap();
+        }
+        // El 1 es anterior a su carátula (es suya); el 2 llegó después (heredada).
+        assert_eq!(catalog.reset_inherited_boxart().unwrap(), 1);
+        let pending = catalog.pending_scrape(10).unwrap();
+        assert_eq!(pending.iter().map(|g| g.id).collect::<Vec<_>>(), [2]);
+        assert_ne!(boxart_stem(2, "a.zip"), boxart_stem(2, "b.zip"));
+        drop(catalog);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -516,21 +659,36 @@ mod tests {
         assert!(!catalog.add_folder(&roms).unwrap(), "duplicada");
 
         let first = catalog.scan_folder(&roms, &Simple, |_| {}).unwrap();
-        assert_eq!((first.games, first.added_or_changed, first.removed), (3, 3, 0));
+        assert_eq!(
+            (first.games, first.added_or_changed, first.removed),
+            (3, 3, 0)
+        );
         assert_eq!(first.files_seen, 5);
         let snes = catalog.page("snes", "", 10).unwrap();
-        assert_eq!(snes.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["Juego A", "Juego B"]);
+        assert_eq!(
+            snes.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(),
+            ["Juego A", "Juego B"]
+        );
         assert!(snes[0].crc32.is_some(), "cartuchos pequeños se hashean");
         let ps1 = catalog.page("ps1", "", 10).unwrap();
         assert_eq!(ps1.len(), 1);
-        assert!(ps1[0].size > 3, "el tamaño del .cue incluye su .bin consumido");
-        assert!(catalog.page("bin-suelto", "", 10).unwrap().is_empty(), "el .bin lo consume el .cue");
+        assert!(
+            ps1[0].size > 3,
+            "el tamaño del .cue incluye su .bin consumido"
+        );
+        assert!(
+            catalog.page("bin-suelto", "", 10).unwrap().is_empty(),
+            "el .bin lo consume el .cue"
+        );
         assert_eq!(catalog.query_games(None, "Juego", 10).unwrap().len(), 2);
         assert!(catalog.total_storage_bytes().unwrap() > 0);
 
         // Segundo escaneo sin cambios: nada nuevo.
         let second = catalog.scan_folder(&roms, &Simple, |_| {}).unwrap();
-        assert_eq!((second.games, second.added_or_changed, second.removed), (3, 0, 0));
+        assert_eq!(
+            (second.games, second.added_or_changed, second.removed),
+            (3, 0, 0)
+        );
 
         // Borrar un fichero del disco lo quita del catálogo.
         std::fs::remove_file(roms.join("Juego B.sfc")).unwrap();
@@ -541,7 +699,12 @@ mod tests {
         let remaining = catalog.query_games(Some("snes"), "", 10).unwrap();
         assert_eq!(remaining.len(), 1);
         assert!(catalog.remove_game(remaining[0].id).unwrap().is_some());
-        assert!(catalog.query_games(Some("snes"), "", 10).unwrap().is_empty());
+        assert!(
+            catalog
+                .query_games(Some("snes"), "", 10)
+                .unwrap()
+                .is_empty()
+        );
 
         // Quitar la carpeta borra el resto de sus juegos del catálogo, no del disco.
         assert_eq!(catalog.remove_folder(&roms).unwrap(), 1);
@@ -574,7 +737,12 @@ mod tests {
         let reopened = Catalog::open(&db).unwrap();
         let entry = &reopened.query_games(Some("Snes"), "", 10).unwrap()[0];
         reopened.set_preferred_core(entry.id, Some("mame")).unwrap();
-        assert_eq!(reopened.query_games(Some("Snes"), "", 10).unwrap()[0].preferred_core.as_deref(), Some("mame"));
+        assert_eq!(
+            reopened.query_games(Some("Snes"), "", 10).unwrap()[0]
+                .preferred_core
+                .as_deref(),
+            Some("mame")
+        );
         drop(reopened);
         std::fs::remove_dir_all(&dir).ok();
     }

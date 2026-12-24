@@ -1,9 +1,48 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
-use titanyx_input::{MAX_PORTS, PortState};
-use titanyx_libretro::{Frontend, PixelFormat, VideoFrame, ffi::retro_game_geometry};
 use sdl3::audio::AudioStreamOwner;
+use titanyx_input::{MAX_PORTS, PortState};
+use titanyx_libretro::ffi::{retro_game_geometry, retro_hw_render_callback, retro_system_av_info};
+use titanyx_libretro::{Frontend, InputSource, PixelFormat, VideoFrame};
+
+use crate::gpu::GpuContext;
+
+/// Mandos de este frame. Con cerrojo porque el núcleo puede leerlos desde un
+/// hilo propio.
+#[derive(Debug, Default)]
+pub struct Ports {
+    state: Mutex<[PortState; MAX_PORTS]>,
+    /// Vibración que pide el juego: `[motor grande, motor pequeño]`.
+    rumble: Mutex<[[u16; 2]; MAX_PORTS]>,
+}
+
+impl Ports {
+    pub fn set(&self, ports: [PortState; MAX_PORTS]) {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = ports;
+    }
+
+    pub fn rumble(&self) -> [[u16; 2]; MAX_PORTS] {
+        *self.rumble.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl InputSource for Ports {
+    fn input_state(&self, port: u32, device: u32, index: u32, id: u32) -> i16 {
+        let ports = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        ports
+            .get(port as usize)
+            .map_or(0, |state| state.query(device, index, id))
+    }
+
+    fn set_rumble(&self, port: u32, strong: bool, strength: u16) {
+        let mut rumble = self.rumble.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(motors) = rumble.get_mut(port as usize) {
+            motors[usize::from(!strong)] = strength;
+        }
+    }
+}
 
 /// Estado compartido entre el bucle principal y los callbacks del núcleo
 /// (mismo hilo: `Rc<RefCell>` basta, sin atómicos ni locks).
@@ -18,9 +57,12 @@ pub struct Shared {
     pub audio_gain: f32,
     /// Frames en los que el núcleo pidió repetir la imagen anterior.
     pub duplicate_frames: u32,
-    /// Frames por GPU (no soportados por este runner: la imagen no cambia).
-    pub hardware_frames: u32,
-    pub ports: [PortState; MAX_PORTS],
+    /// Contexto OpenGL, si el núcleo dibuja por GPU.
+    pub gpu: Option<GpuContext>,
+    /// El núcleo cambió de frecuencia o de resolución (p. ej. PAL ↔ NTSC).
+    pub av_change: Option<retro_system_av_info>,
+    /// El núcleo pidió cerrar la partida.
+    pub shutdown: bool,
     pub audio: Option<AudioStreamOwner>,
 }
 
@@ -35,42 +77,94 @@ impl Default for Shared {
             aspect_override: None,
             audio_gain: 1.0,
             duplicate_frames: 0,
-            hardware_frames: 0,
-            ports: [PortState::default(); MAX_PORTS],
+            gpu: None,
+            av_change: None,
+            shutdown: false,
             audio: None,
+        }
+    }
+}
+
+impl Shared {
+    fn ensure_gpu_size(&mut self, geometry: &retro_game_geometry) {
+        let width = geometry.max_width.max(geometry.base_width);
+        let height = geometry.max_height.max(geometry.base_height);
+        if let Some(gpu) = self.gpu.as_mut()
+            && let Err(error) = gpu.ensure_size(width, height)
+        {
+            tracing::error!("{error:#}");
         }
     }
 }
 
 impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Shared").field("frame_size", &self.frame_size).finish_non_exhaustive()
+        f.debug_struct("Shared")
+            .field("frame_size", &self.frame_size)
+            .finish_non_exhaustive()
     }
 }
 
-#[derive(Debug)]
 pub struct RunnerFrontend {
     shared: Rc<RefCell<Shared>>,
+    ports: Arc<Ports>,
+    sdl: sdl3::Sdl,
     audio_bytes: Vec<u8>,
 }
 
 impl RunnerFrontend {
-    pub fn new(shared: Rc<RefCell<Shared>>) -> Self {
-        Self { shared, audio_bytes: Vec::with_capacity(16 * 1024) }
+    pub fn new(shared: Rc<RefCell<Shared>>, ports: Arc<Ports>, sdl: sdl3::Sdl) -> Self {
+        Self {
+            shared,
+            ports,
+            sdl,
+            audio_bytes: Vec::with_capacity(16 * 1024),
+        }
+    }
+}
+
+impl std::fmt::Debug for RunnerFrontend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunnerFrontend")
+            .field("shared", &self.shared)
+            .finish_non_exhaustive()
     }
 }
 
 impl Frontend for RunnerFrontend {
     fn video_frame(&mut self, frame: VideoFrame<'_>) {
-        let VideoFrame::Software { data, width, height, pitch, format } = frame else {
-            let mut shared = self.shared.borrow_mut();
-            match frame {
-                VideoFrame::Duplicate => shared.duplicate_frames += 1,
-                _ => shared.hardware_frames += 1,
-            }
-            return;
-        };
         let mut shared = self.shared.borrow_mut();
+        let (data, width, height, pitch, format) =
+            match frame {
+                VideoFrame::Software {
+                    data,
+                    width,
+                    height,
+                    pitch,
+                    format,
+                } => (data, width, height, pitch, format),
+                VideoFrame::Hardware { width, height } => {
+                    let shared = &mut *shared;
+                    if let Some(size) = shared.gpu.as_mut().and_then(|g| {
+                        g.capture(width, height, !shared.rgba_output, &mut shared.frame)
+                    }) {
+                        shared.frame_size = Some(size);
+                    }
+                    return;
+                }
+                VideoFrame::Duplicate => {
+                    let shared = &mut *shared;
+                    shared.duplicate_frames += 1;
+                    if let Some(size) = shared
+                        .gpu
+                        .as_mut()
+                        .and_then(|g| g.finish_pending(&mut shared.frame))
+                    {
+                        shared.frame_size = Some(size);
+                    }
+                    return;
+                }
+            };
         let rgba = shared.rgba_output;
         let rot = shared.rotation & 3;
         let row_out = width as usize * 4;
@@ -88,11 +182,57 @@ impl Frontend for RunnerFrontend {
                 let in_row = &data[y * pitch..];
                 convert_row(format, in_row, out_row, width as usize, rgba);
             }
-            let (out_w, out_h) = if rot == 1 || rot == 3 { (height, width) } else { (width, height) };
+            let (out_w, out_h) = if rot == 1 || rot == 3 {
+                (height, width)
+            } else {
+                (width, height)
+            };
             shared.frame.resize(out_w as usize * out_h as usize * 4, 0);
-            rotate_pixels_32(&shared.scratch, width as usize, height as usize, &mut shared.frame, rot);
+            rotate_pixels_32(
+                &shared.scratch,
+                width as usize,
+                height as usize,
+                &mut shared.frame,
+                rot,
+            );
             shared.frame_size = Some((out_w, out_h));
         }
+    }
+
+    fn hw_render(&mut self, callback: &mut retro_hw_render_callback) -> bool {
+        let created = self
+            .sdl
+            .video()
+            .map_err(anyhow::Error::from)
+            .and_then(|video| GpuContext::create(&video, callback));
+        match created {
+            Ok(gpu) => {
+                self.shared.borrow_mut().gpu = Some(gpu);
+                true
+            }
+            // El núcleo probará con otro contexto o dibujará por CPU.
+            Err(error) => {
+                tracing::warn!("contexto gráfico rechazado: {error:#}");
+                false
+            }
+        }
+    }
+
+    fn hw_prepare(&mut self, geometry: &retro_game_geometry) {
+        self.shared.borrow_mut().ensure_gpu_size(geometry);
+    }
+
+    fn shutdown(&mut self) {
+        self.shared.borrow_mut().shutdown = true;
+    }
+
+    fn av_info_changed(&mut self, info: &retro_system_av_info) {
+        // Antes del próximo frame, que ya puede venir al tamaño nuevo.
+        let mut shared = self.shared.borrow_mut();
+        shared.ensure_gpu_size(&info.geometry);
+        shared.av_change = Some(*info);
+        drop(shared);
+        self.set_geometry(&info.geometry);
     }
 
     fn set_rotation(&mut self, rotation: u32) {
@@ -110,16 +250,20 @@ impl Frontend for RunnerFrontend {
 
     fn audio_batch(&mut self, interleaved: &[i16]) {
         let shared = self.shared.borrow();
-        let Some(stream) = shared.audio.as_ref() else { return };
+        let Some(stream) = shared.audio.as_ref() else {
+            return;
+        };
         let gain = shared.audio_gain;
         self.audio_bytes.clear();
         if gain <= 0.001 {
             self.audio_bytes.resize(interleaved.len() * 2, 0);
         } else if (gain - 1.0).abs() < 0.005 {
-            self.audio_bytes.extend(interleaved.iter().flat_map(|s| s.to_le_bytes()));
+            self.audio_bytes
+                .extend(interleaved.iter().flat_map(|s| s.to_le_bytes()));
         } else {
             self.audio_bytes.extend(interleaved.iter().flat_map(|&s| {
-                let scaled = (f32::from(s) * gain).clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+                let scaled =
+                    (f32::from(s) * gain).clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
                 scaled.to_le_bytes()
             }));
         }
@@ -128,42 +272,58 @@ impl Frontend for RunnerFrontend {
         }
     }
 
-    fn input_poll(&mut self) {}
-
-    fn input_state(&mut self, port: u32, device: u32, index: u32, id: u32) -> i16 {
-        self.shared
-            .borrow()
-            .ports
-            .get(port as usize)
-            .map_or(0, |state| state.query(device, index, id))
+    fn input(&self) -> Arc<dyn InputSource> {
+        self.ports.clone()
     }
 }
 
 /// Normaliza a RGBA8 (si `rgba_output`) o a XRGB8888/BGRA (para SDL directo).
-fn convert_row(format: PixelFormat, input: &[u8], output: &mut [u8], width: usize, rgba_output: bool) {
+fn convert_row(
+    format: PixelFormat,
+    input: &[u8],
+    output: &mut [u8],
+    width: usize,
+    rgba_output: bool,
+) {
     match format {
         PixelFormat::Xrgb8888 => {
             if !rgba_output {
                 output.copy_from_slice(&input[..width * 4]);
             } else {
-                for (px, out) in input.chunks_exact(4).take(width).zip(output.chunks_exact_mut(4)) {
+                for (px, out) in input
+                    .chunks_exact(4)
+                    .take(width)
+                    .zip(output.chunks_exact_mut(4))
+                {
                     out.copy_from_slice(&[px[2], px[1], px[0], 0xff]);
                 }
             }
         }
         PixelFormat::Rgb565 | PixelFormat::Xrgb1555 => {
-            for (px, out) in input.chunks_exact(2).take(width).zip(output.chunks_exact_mut(4)) {
+            for (px, out) in input
+                .chunks_exact(2)
+                .take(width)
+                .zip(output.chunks_exact_mut(4))
+            {
                 let v = u16::from_le_bytes([px[0], px[1]]);
                 let (r, g, b) = if format == PixelFormat::Rgb565 {
                     let r5 = (v >> 11) & 0x1f;
                     let g6 = (v >> 5) & 0x3f;
                     let b5 = v & 0x1f;
-                    (((r5 << 3) | (r5 >> 2)) as u8, ((g6 << 2) | (g6 >> 4)) as u8, ((b5 << 3) | (b5 >> 2)) as u8)
+                    (
+                        ((r5 << 3) | (r5 >> 2)) as u8,
+                        ((g6 << 2) | (g6 >> 4)) as u8,
+                        ((b5 << 3) | (b5 >> 2)) as u8,
+                    )
                 } else {
                     let r5 = (v >> 10) & 0x1f;
                     let g5 = (v >> 5) & 0x1f;
                     let b5 = v & 0x1f;
-                    (((r5 << 3) | (r5 >> 2)) as u8, ((g5 << 3) | (g5 >> 2)) as u8, ((b5 << 3) | (b5 >> 2)) as u8)
+                    (
+                        ((r5 << 3) | (r5 >> 2)) as u8,
+                        ((g5 << 3) | (g5 >> 2)) as u8,
+                        ((b5 << 3) | (b5 >> 2)) as u8,
+                    )
                 };
                 if rgba_output {
                     out.copy_from_slice(&[r, g, b, 0xff]);
@@ -200,7 +360,10 @@ mod tests {
     #[test]
     fn rotates_2x3_frame_in_all_orientations() {
         // Fila 0: [1, 2], Fila 1: [3, 4], Fila 2: [5, 6]
-        let src: Vec<u8> = [1u8, 2, 3, 4, 5, 6].into_iter().flat_map(|v| [v, 0, 0, 255]).collect();
+        let src: Vec<u8> = [1u8, 2, 3, 4, 5, 6]
+            .into_iter()
+            .flat_map(|v| [v, 0, 0, 255])
+            .collect();
 
         // 90° CCW -> 3x2: [(0,0)=2, (1,0)=4, (2,0)=6; (0,1)=1, (1,1)=3, (2,1)=5]
         let mut r90 = vec![0u8; 24];

@@ -38,6 +38,9 @@ pub struct ScrapeJob {
     pub system_db_name: String,
     /// Título limpio del juego.
     pub title: String,
+    /// Nombre del fichero de la carátula, sin extensión. No basta con el `id`:
+    /// SQLite lo reutiliza al borrar un juego y el nuevo heredaría su carátula.
+    pub file_stem: String,
 }
 
 #[derive(Debug)]
@@ -84,7 +87,9 @@ type TreeCache = Arc<Mutex<HashMap<String, Vec<String>>>>;
 
 /// Arranca el servicio en el runtime actual. Devuelve el emisor de trabajos y
 /// el receptor de resultados (que la UI drena cuando le conviene).
-pub fn spawn(config: ScraperConfig) -> Result<(ScraperHandle, mpsc::Receiver<ScrapeOutcome>), ScrapeError> {
+pub fn spawn(
+    config: ScraperConfig,
+) -> Result<(ScraperHandle, mpsc::Receiver<ScrapeOutcome>), ScrapeError> {
     let (job_tx, mut job_rx) = mpsc::channel::<ScrapeJob>(config.queue_capacity);
     let (out_tx, out_rx) = mpsc::channel::<ScrapeOutcome>(config.queue_capacity);
 
@@ -93,14 +98,18 @@ pub fn spawn(config: ScraperConfig) -> Result<(ScraperHandle, mpsc::Receiver<Scr
         .timeout(std::time::Duration::from_secs(20))
         .pool_max_idle_per_host(config.max_concurrent)
         .build()?;
-    let limiter = Arc::new(RateLimiter::direct(Quota::per_second(config.requests_per_second)));
+    let limiter = Arc::new(RateLimiter::direct(Quota::per_second(
+        config.requests_per_second,
+    )));
     let permits = Arc::new(Semaphore::new(config.max_concurrent));
     let media_dir = Arc::new(config.media_dir);
     let tree_cache: TreeCache = Arc::new(Mutex::new(HashMap::new()));
 
     tokio::spawn(async move {
         while let Some(job) = job_rx.recv().await {
-            let Ok(permit) = permits.clone().acquire_owned().await else { break };
+            let Ok(permit) = permits.clone().acquire_owned().await else {
+                break;
+            };
             let (client, limiter, media_dir, tree_cache, out_tx) = (
                 client.clone(),
                 limiter.clone(),
@@ -127,9 +136,14 @@ async fn scrape_one(
     job: &ScrapeJob,
 ) -> ScrapeOutcome {
     let game_id = job.game_id;
-    let target = media_dir.join("boxart").join(format!("{game_id}.png"));
+    let target = media_dir
+        .join("boxart")
+        .join(format!("{}.png", job.file_stem));
     if tokio::fs::try_exists(&target).await.unwrap_or(false) {
-        return ScrapeOutcome::Found { game_id, boxart: target };
+        return ScrapeOutcome::Found {
+            game_id,
+            boxart: target,
+        };
     }
 
     // 1. Intentos directos rápidos en `raw.githubusercontent.com/libretro-thumbnails`.
@@ -138,7 +152,12 @@ async fn scrape_one(
             limiter.until_ready().await;
             let url = libretro_thumbnail_url(&job.system_db_name, "Named_Boxarts", &cand);
             match download_to(client, &url, &target).await {
-                Ok(true) => return ScrapeOutcome::Found { game_id, boxart: target },
+                Ok(true) => {
+                    return ScrapeOutcome::Found {
+                        game_id,
+                        boxart: target,
+                    };
+                }
                 Ok(false) => {}
                 Err(error) => {
                     tracing::debug!(game_id, %error, "error puntual en intento directo de carátula");
@@ -151,9 +170,16 @@ async fn scrape_one(
         let entries = get_or_fetch_tree(client, limiter, tree_cache, &job.system_db_name).await;
         if let Some(exact_file) = providers::best_tree_match(&job.title, &entries) {
             limiter.until_ready().await;
-            let url = providers::libretro_exact_file_url(&job.system_db_name, "Named_Boxarts", exact_file);
+            let url = providers::libretro_exact_file_url(
+                &job.system_db_name,
+                "Named_Boxarts",
+                exact_file,
+            );
             if matches!(download_to(client, &url, &target).await, Ok(true)) {
-                return ScrapeOutcome::Found { game_id, boxart: target };
+                return ScrapeOutcome::Found {
+                    game_id,
+                    boxart: target,
+                };
             }
         }
     }
@@ -186,7 +212,12 @@ async fn get_or_fetch_tree(
     }
     limiter.until_ready().await;
     let url = providers::libretro_tree_api_url(system_db_name, "Named_Boxarts");
-    let fetched: Vec<String> = match client.get(&url).header("Accept", "application/vnd.github+json").send().await {
+    let fetched: Vec<String> = match client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
         Ok(resp) if resp.status().is_success() => resp
             .json::<GitTreeResponse>()
             .await
@@ -200,7 +231,11 @@ async fn get_or_fetch_tree(
 }
 
 /// Descarga en streaming a un fichero temporal y lo renombra al terminar.
-async fn download_to(client: &reqwest::Client, url: &str, target: &Path) -> Result<bool, ScrapeError> {
+async fn download_to(
+    client: &reqwest::Client,
+    url: &str,
+    target: &Path,
+) -> Result<bool, ScrapeError> {
     let response = client.get(url).send().await?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(false);

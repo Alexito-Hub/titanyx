@@ -3,8 +3,8 @@
 //! las vecinas en carrusel 3D (escala, desvanecido y profundidad), la ficha
 //! de la consola a la izquierda y un botón inclinado para entrar.
 
-use titanyx_launcher::{Backend, System};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use titanyx_launcher::System;
 
 use super::theme::{self, display, font};
 use crate::installs::InstallState;
@@ -65,12 +65,19 @@ impl App {
                     self.home.selected = (self.home.selected + 1).min(systems.len() - 1);
                 }
                 (HomeFocus::Tiles, Nav::Up) => self.home.focus = HomeFocus::Shortcut(0),
-                (HomeFocus::Tiles, Nav::Confirm) => return self.open_system(systems[self.home.selected]),
-                (HomeFocus::Shortcut(i), Nav::Left) => self.home.focus = HomeFocus::Shortcut(i.saturating_sub(1)),
-                (HomeFocus::Shortcut(i), Nav::Right) => {
-                    self.home.focus = HomeFocus::Shortcut((i + 1).min(shortcuts.len().saturating_sub(1)));
+                (HomeFocus::Tiles, Nav::Confirm) => {
+                    return self.open_system(systems[self.home.selected]);
                 }
-                (HomeFocus::Shortcut(_), Nav::Down | Nav::Back) => self.home.focus = HomeFocus::Tiles,
+                (HomeFocus::Shortcut(i), Nav::Left) => {
+                    self.home.focus = HomeFocus::Shortcut(i.saturating_sub(1))
+                }
+                (HomeFocus::Shortcut(i), Nav::Right) => {
+                    self.home.focus =
+                        HomeFocus::Shortcut((i + 1).min(shortcuts.len().saturating_sub(1)));
+                }
+                (HomeFocus::Shortcut(_), Nav::Down | Nav::Back) => {
+                    self.home.focus = HomeFocus::Tiles
+                }
                 (HomeFocus::Shortcut(i), Nav::Confirm) => {
                     if let Some(&sc) = shortcuts.get(i) {
                         self.run_shortcut(sc);
@@ -98,28 +105,67 @@ impl App {
         let button_w = 236.0;
         let stage_left = left_column + info_width;
         let stage_right = area.right() - button_w - 72.0;
-        let stage_center = Pos2::new((stage_left + stage_right) / 2.0, area.top() + area.height() * 0.47);
+        let stage_center = Pos2::new(
+            (stage_left + stage_right) / 2.0,
+            area.top() + area.height() * 0.47,
+        );
 
-        self.system_info(ui, Pos2::new(left_column, area.top() + 128.0), info_width - 24.0, system);
-        if let Some(open) = self.stage(ui, stage_center, (stage_left - 40.0, stage_right + 40.0), time) {
+        self.system_info(
+            ui,
+            Pos2::new(left_column, area.top() + 128.0),
+            info_width - 24.0,
+            system,
+        );
+        if let Some(open) = self.stage(
+            ui,
+            stage_center,
+            (stage_left - 40.0, stage_right + 40.0),
+            time,
+        ) {
             return self.open_system(open);
         }
 
         // Botón de entrar, a la derecha del escenario.
         let installed = self.is_installed(system);
-        let label = if installed { "Empezar a jugar" } else { "Instalar y entrar" };
-        let button = Rect::from_min_size(Pos2::new(area.right() - button_w - 48.0, stage_center.y - 34.0), Vec2::new(button_w, 68.0));
+        let label = if installed {
+            "Empezar a jugar"
+        } else {
+            "Instalar y entrar"
+        };
+        let button = Rect::from_min_size(
+            Pos2::new(area.right() - button_w - 48.0, stage_center.y - 34.0),
+            Vec2::new(button_w, 68.0),
+        );
         let focused = self.home.focus == HomeFocus::Tiles;
-        if theme::slanted_button(ui, button, label, egui::Id::unique("home-enter"), focused, true).clicked() {
+        if theme::slanted_button(
+            ui,
+            button,
+            label,
+            egui::Id::unique("home-enter"),
+            focused,
+            true,
+        )
+        .clicked()
+        {
             return self.open_system(system);
         }
     }
 
     /// Carrusel 3D: devuelve el sistema a abrir si se pulsó la tarjeta central.
-    fn stage(&mut self, ui: &mut egui::Ui, center: Pos2, (min_x, max_x): (f32, f32), time: f64) -> Option<System> {
+    fn stage(
+        &mut self,
+        ui: &mut egui::Ui,
+        center: Pos2,
+        (min_x, max_x): (f32, f32),
+        time: f64,
+    ) -> Option<System> {
         let systems = System::ALL;
         let ctx = ui.ctx().clone();
-        let scroll = ctx.animate_value_with_time(egui::Id::unique("stage-scroll"), self.home.selected as f32, 0.28);
+        let scroll = ctx.animate_value_with_time(
+            egui::Id::unique("stage-scroll"),
+            self.home.selected as f32,
+            0.28,
+        );
         let painter = ui.painter().with_clip_rect(Rect::from_min_max(
             Pos2::new(min_x, center.y - STAGE_CARD),
             Pos2::new(max_x, center.y + STAGE_CARD),
@@ -133,10 +179,20 @@ impl App {
             let beam = vec![
                 Pos2::new(center.x + dx - width, pedestal_top),
                 Pos2::new(center.x + dx + width, pedestal_top),
-                Pos2::new(center.x + dx * 0.4 + width * 0.3, center.y - STAGE_CARD * 0.9),
-                Pos2::new(center.x + dx * 0.4 - width * 0.3, center.y - STAGE_CARD * 0.9),
+                Pos2::new(
+                    center.x + dx * 0.4 + width * 0.3,
+                    center.y - STAGE_CARD * 0.9,
+                ),
+                Pos2::new(
+                    center.x + dx * 0.4 - width * 0.3,
+                    center.y - STAGE_CARD * 0.9,
+                ),
             ];
-            painter.add(Shape::convex_polygon(beam, tint.gamma_multiply(0.07), Stroke::NONE));
+            painter.add(Shape::convex_polygon(
+                beam,
+                tint.gamma_multiply(0.07),
+                Stroke::NONE,
+            ));
         }
         let pedestal = vec![
             Pos2::new(center.x - 150.0, pedestal_top),
@@ -144,17 +200,47 @@ impl App {
             Pos2::new(center.x + 205.0, pedestal_top + 34.0),
             Pos2::new(center.x - 205.0, pedestal_top + 34.0),
         ];
-        painter.add(Shape::convex_polygon(pedestal.clone(), Color32::from_black_alpha(110), Stroke::NONE));
-        painter.add(Shape::closed_line(pedestal, Stroke::new(1.0, tint.gamma_multiply(0.6))));
+        painter.add(Shape::convex_polygon(
+            pedestal.clone(),
+            Color32::from_black_alpha(110),
+            Stroke::NONE,
+        ));
+        painter.add(Shape::closed_line(
+            pedestal,
+            Stroke::new(1.0, tint.gamma_multiply(0.6)),
+        ));
         let engine = engine_name(systems[self.home.selected]);
-        painter.text(Pos2::new(center.x, pedestal_top + 17.0), Align2::CENTER_CENTER, engine, font(13.0), theme::muted());
+        painter.text(
+            Pos2::new(center.x, pedestal_top + 17.0),
+            Align2::CENTER_CENTER,
+            engine,
+            font(13.0),
+            theme::muted(),
+        );
 
         // Marco del escenario (chaflanes) con halo.
         let frame = Rect::from_center_size(center, Vec2::splat(STAGE_CARD + 44.0));
-        let halo = egui::epaint::Shadow { offset: [0, 0], blur: 40, spread: 4, color: tint.gamma_multiply(0.35) };
+        let halo = egui::epaint::Shadow {
+            offset: [0, 0],
+            blur: 40,
+            spread: 4,
+            color: tint.gamma_multiply(0.35),
+        };
         painter.add(halo.as_shape(frame, 24));
-        theme::chamfer_frame(&painter, frame, 26.0, Color32::from_black_alpha(70), Stroke::new(1.5, tint.gamma_multiply(0.9)));
-        theme::chamfer_frame(&painter, frame.expand(8.0), 30.0, Color32::TRANSPARENT, Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.12)));
+        theme::chamfer_frame(
+            &painter,
+            frame,
+            26.0,
+            Color32::from_black_alpha(70),
+            Stroke::new(1.5, tint.gamma_multiply(0.9)),
+        );
+        theme::chamfer_frame(
+            &painter,
+            frame.expand(8.0),
+            30.0,
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.12)),
+        );
 
         // Tarjetas: de la más lejana a la central, para que la central quede encima.
         let mut order: Vec<usize> = (0..systems.len()).collect();
@@ -168,7 +254,8 @@ impl App {
             let d = index as f32 - scroll;
             let distance = d.abs();
             // Más allá de la vecina inmediata, la tarjeta se desvanece del todo.
-            let opacity = (1.0 - 0.15 * distance.min(1.0) - 1.8 * (distance - 1.0).max(0.0)).clamp(0.0, 1.0);
+            let opacity =
+                (1.0 - 0.15 * distance.min(1.0) - 1.8 * (distance - 1.0).max(0.0)).clamp(0.0, 1.0);
             if opacity <= 0.01 {
                 continue;
             }
@@ -177,18 +264,27 @@ impl App {
             let x = center.x + d.signum() * (near * 196.0 + far * 90.0);
             let scale = (1.0 - 0.30 * near - 0.12 * far).max(0.35);
             let size = STAGE_CARD * scale;
-            let rect = Rect::from_center_size(Pos2::new(x, center.y + near * 16.0), Vec2::splat(size));
+            let rect =
+                Rect::from_center_size(Pos2::new(x, center.y + near * 16.0), Vec2::splat(size));
 
             let mut card_painter = painter.clone();
             card_painter.set_opacity(opacity);
             theme::soft_shadow(&card_painter, rect, 26, 0.8);
-            let response = ui.interact(rect, egui::Id::unique(("stage-card", index)), Sense::click());
+            let response = ui.interact(
+                rect,
+                egui::Id::unique(("stage-card", index)),
+                Sense::click(),
+            );
             let hover = ctx.animate_bool_with_time(response.id, response.hovered(), 0.12);
             self.paint_system_tile(&card_painter, rect, systems[index], hover);
             // Las vecinas quedan en penumbra.
             let shade = (near * 0.45 + far * 0.15).min(0.7);
             if shade > 0.01 {
-                card_painter.rect_filled(rect, (30.0 * scale) as u8, Color32::from_black_alpha((255.0 * shade) as u8));
+                card_painter.rect_filled(
+                    rect,
+                    (30.0 * scale) as u8,
+                    Color32::from_black_alpha((255.0 * shade) as u8),
+                );
             }
             if index == self.home.selected && self.home.focus == HomeFocus::Tiles {
                 theme::selection_ring(&card_painter, rect, 30.0 * scale, 1.0 - near, time);
@@ -210,7 +306,15 @@ impl App {
             let x = center.x + (i as f32 - (count - 1.0) / 2.0) * 16.0;
             let active = i == self.home.selected;
             let radius = if active { 4.5 } else { 3.0 };
-            ui.painter().circle_filled(Pos2::new(x, dots_y), radius, if active { theme::text() } else { theme::muted().gamma_multiply(0.6) });
+            ui.painter().circle_filled(
+                Pos2::new(x, dots_y),
+                radius,
+                if active {
+                    theme::text()
+                } else {
+                    theme::muted().gamma_multiply(0.6)
+                },
+            );
         }
         open
     }
@@ -219,31 +323,82 @@ impl App {
     fn system_info(&self, ui: &mut egui::Ui, origin: Pos2, width: f32, system: System) {
         let painter = ui.painter();
         let (maker, year, kind) = system_facts(system);
-        painter.text(origin, Align2::LEFT_TOP, format!("{maker}  ·  {year}"), display(15.0), theme::accent());
+        painter.text(
+            origin,
+            Align2::LEFT_TOP,
+            format!("{maker}  ·  {year}"),
+            display(15.0),
+            theme::accent(),
+        );
 
         // Nombre en grande; se reduce si no cabe en la columna.
         let title = system_title(system);
         let mut size = 60.0;
-        while size > 30.0 && painter.layout_no_wrap(title.to_owned(), display(size), theme::text()).size().x > width {
+        while size > 30.0
+            && painter
+                .layout_no_wrap(title.to_owned(), display(size), theme::text())
+                .size()
+                .x
+                > width
+        {
             size -= 2.0;
         }
-        painter.text(origin + Vec2::new(-2.0, 26.0), Align2::LEFT_TOP, title, display(size), theme::text());
-        painter.text(origin + Vec2::new(0.0, 104.0), Align2::LEFT_TOP, kind, font(16.0), theme::muted());
+        painter.text(
+            origin + Vec2::new(-2.0, 26.0),
+            Align2::LEFT_TOP,
+            title,
+            display(size),
+            theme::text(),
+        );
+        painter.text(
+            origin + Vec2::new(0.0, 104.0),
+            Align2::LEFT_TOP,
+            kind,
+            font(16.0),
+            theme::muted(),
+        );
 
         // Cifras: juegos y motor.
         let stats_y = origin.y + 150.0;
         let games = self.count(system);
-        painter.text(Pos2::new(origin.x, stats_y), Align2::LEFT_TOP, games.to_string(), display(40.0), theme::text());
-        painter.text(Pos2::new(origin.x, stats_y + 46.0), Align2::LEFT_TOP, if games == 1 { "juego" } else { "juegos" }, font(13.0), theme::muted());
+        painter.text(
+            Pos2::new(origin.x, stats_y),
+            Align2::LEFT_TOP,
+            games.to_string(),
+            display(40.0),
+            theme::text(),
+        );
+        painter.text(
+            Pos2::new(origin.x, stats_y + 46.0),
+            Align2::LEFT_TOP,
+            if games == 1 { "juego" } else { "juegos" },
+            font(13.0),
+            theme::muted(),
+        );
         let engine_x = origin.x + 120.0;
         painter.line_segment(
-            [Pos2::new(engine_x - 22.0, stats_y + 6.0), Pos2::new(engine_x - 22.0, stats_y + 60.0)],
+            [
+                Pos2::new(engine_x - 22.0, stats_y + 6.0),
+                Pos2::new(engine_x - 22.0, stats_y + 60.0),
+            ],
             Stroke::new(1.0, theme::line()),
         );
         let engine = engine_short_name(system);
         let engine = theme::elide(painter, engine, &display(26.0), width - 130.0);
-        painter.text(Pos2::new(engine_x, stats_y + 8.0), Align2::LEFT_TOP, engine, display(26.0), theme::text());
-        painter.text(Pos2::new(engine_x, stats_y + 46.0), Align2::LEFT_TOP, "motor nativo", font(13.0), theme::muted());
+        painter.text(
+            Pos2::new(engine_x, stats_y + 8.0),
+            Align2::LEFT_TOP,
+            engine,
+            display(26.0),
+            theme::text(),
+        );
+        painter.text(
+            Pos2::new(engine_x, stats_y + 46.0),
+            Align2::LEFT_TOP,
+            "motor nativo",
+            font(13.0),
+            theme::muted(),
+        );
 
         let (status, color) = self.system_status_line(system);
         let galley = painter.layout(status, font(14.0), color, width);
@@ -260,28 +415,60 @@ impl App {
             1 => "1 mando".to_owned(),
             n => format!("{n} mandos"),
         };
-        let first = theme::chip(painter, Pos2::new(area.left() + 64.0, y), &pad_label, |p, c, color| {
-            // Mando: cuerpo redondeado + cruceta.
-            p.rect_stroke(Rect::from_center_size(c, Vec2::new(16.0, 10.0)), 5, Stroke::new(1.5, color), egui::StrokeKind::Middle);
-            p.line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(-1.0, 0.0)], Stroke::new(1.5, color));
-            p.line_segment([c + Vec2::new(-3.0, -2.0), c + Vec2::new(-3.0, 2.0)], Stroke::new(1.5, color));
-            p.circle_filled(c + Vec2::new(4.0, 0.0), 1.4, color);
-        });
+        let first = theme::chip(
+            painter,
+            Pos2::new(area.left() + 64.0, y),
+            &pad_label,
+            |p, c, color| {
+                // Mando: cuerpo redondeado + cruceta.
+                p.rect_stroke(
+                    Rect::from_center_size(c, Vec2::new(16.0, 10.0)),
+                    5,
+                    Stroke::new(1.5, color),
+                    egui::StrokeKind::Middle,
+                );
+                p.line_segment(
+                    [c + Vec2::new(-5.0, 0.0), c + Vec2::new(-1.0, 0.0)],
+                    Stroke::new(1.5, color),
+                );
+                p.line_segment(
+                    [c + Vec2::new(-3.0, -2.0), c + Vec2::new(-3.0, 2.0)],
+                    Stroke::new(1.5, color),
+                );
+                p.circle_filled(c + Vec2::new(4.0, 0.0), 1.4, color);
+            },
+        );
         let total = self.total_games();
-        theme::chip(painter, Pos2::new(first.right() + 10.0, y), &format!("{total} en la biblioteca"), |p, c, color| {
-            for i in 0..3 {
-                let x = c.x - 5.0 + i as f32 * 4.0;
-                p.line_segment([Pos2::new(x, c.y - 5.0), Pos2::new(x, c.y + 5.0)], Stroke::new(2.0, color));
-            }
-        });
+        theme::chip(
+            painter,
+            Pos2::new(first.right() + 10.0, y),
+            &format!("{total} en la biblioteca"),
+            |p, c, color| {
+                for i in 0..3 {
+                    let x = c.x - 5.0 + i as f32 * 4.0;
+                    p.line_segment(
+                        [Pos2::new(x, c.y - 5.0), Pos2::new(x, c.y + 5.0)],
+                        Stroke::new(2.0, color),
+                    );
+                }
+            },
+        );
     }
 
     fn visible_shortcuts(&self) -> Vec<Shortcut> {
         let mut out = Vec::with_capacity(5);
-        if matches!(self.updater.state(), crate::updater::UpdateState::Available(_)) {
+        if matches!(
+            self.updater.state(),
+            crate::updater::UpdateState::Available(_)
+        ) {
             out.push(Shortcut::Update);
         }
-        out.extend_from_slice(&[Shortcut::Library, Shortcut::Plugins, Shortcut::Settings, Shortcut::Quit]);
+        out.extend_from_slice(&[
+            Shortcut::Library,
+            Shortcut::Plugins,
+            Shortcut::Settings,
+            Shortcut::Quit,
+        ]);
         out
     }
 
@@ -314,7 +501,11 @@ impl App {
         // esquinas redondeadas (el recorte es rectangular).
         let deco = painter.with_clip_rect(rect.shrink(1.0));
         let deco_center = Pos2::new(rect.right() - 10.0, rect.center().y + 6.0);
-        deco.circle_filled(deco_center, rect.width() * 0.26, palette.ink.gamma_multiply(0.08));
+        deco.circle_filled(
+            deco_center,
+            rect.width() * 0.26,
+            palette.ink.gamma_multiply(0.08),
+        );
         deco.circle_stroke(
             deco_center,
             rect.width() * 0.35,
@@ -325,7 +516,13 @@ impl App {
         // El nombre corto se ajusta al ancho de la tarjeta («GameCube» es largo).
         let mut label_size = 44.0 * scale;
         let max_width = rect.width() - 40.0 * scale;
-        while label_size > 12.0 && painter.layout_no_wrap(system.label().to_owned(), display(label_size), palette.ink).size().x > max_width {
+        while label_size > 12.0
+            && painter
+                .layout_no_wrap(system.label().to_owned(), display(label_size), palette.ink)
+                .size()
+                .x
+                > max_width
+        {
             label_size -= 1.0;
         }
         painter.text(
@@ -358,21 +555,64 @@ impl App {
             painter.circle_filled(badge, 6.0 * scale, theme::accent());
         } else {
             painter.circle_filled(badge, 11.0 * scale, egui::Color32::from_black_alpha(80));
-            let stroke = Stroke::new(1.8, if installing { theme::accent() } else { palette.ink });
-            painter.line_segment([badge + Vec2::new(0.0, -5.0) * scale, badge + Vec2::new(0.0, 4.0) * scale], stroke);
-            painter.line_segment([badge + Vec2::new(-4.0, 1.0) * scale, badge + Vec2::new(0.0, 5.0) * scale], stroke);
-            painter.line_segment([badge + Vec2::new(4.0, 1.0) * scale, badge + Vec2::new(0.0, 5.0) * scale], stroke);
+            let stroke = Stroke::new(
+                1.8,
+                if installing {
+                    theme::accent()
+                } else {
+                    palette.ink
+                },
+            );
+            painter.line_segment(
+                [
+                    badge + Vec2::new(0.0, -5.0) * scale,
+                    badge + Vec2::new(0.0, 4.0) * scale,
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    badge + Vec2::new(-4.0, 1.0) * scale,
+                    badge + Vec2::new(0.0, 5.0) * scale,
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    badge + Vec2::new(4.0, 1.0) * scale,
+                    badge + Vec2::new(0.0, 5.0) * scale,
+                ],
+                stroke,
+            );
         }
     }
 
     pub fn system_status_line(&self, system: System) -> (String, egui::Color32) {
         let package = system.package();
         match self.installs.state(package) {
-            Some(InstallState::Queued) => (format!("Preparando la instalación de {}…", package.display_name()), theme::accent()),
-            Some(InstallState::Running(progress)) => (install_progress_text(&package.display_name(), &progress), theme::accent()),
-            Some(InstallState::Failed(error)) => (format!("No se pudo instalar {}: {error}", package.display_name()), theme::DANGER),
-            _ if self.is_installed(system) => (format!("{} · listo para jugar", engine_name(system)), theme::muted()),
-            _ => (format!("Al entrar se instalará {} automáticamente", package.display_name()), theme::muted()),
+            Some(InstallState::Queued) => (
+                format!("Preparando la instalación de {}…", package.display_name()),
+                theme::accent(),
+            ),
+            Some(InstallState::Running(progress)) => (
+                install_progress_text(&package.display_name(), &progress),
+                theme::accent(),
+            ),
+            Some(InstallState::Failed(error)) => (
+                format!("No se pudo instalar {}: {error}", package.display_name()),
+                theme::DANGER,
+            ),
+            _ if self.is_installed(system) => (
+                format!("{} · listo para jugar", engine_name(system)),
+                theme::muted(),
+            ),
+            _ => (
+                format!(
+                    "Al entrar se instalará {} automáticamente",
+                    package.display_name()
+                ),
+                theme::muted(),
+            ),
         }
     }
 
@@ -385,20 +625,33 @@ impl App {
         let total = shortcuts.len();
         for (i, shortcut) in shortcuts.into_iter().enumerate() {
             let from_right = (total - 1 - i) as f32;
-            let center = Pos2::new(area.right() - 64.0 - from_right * (size + gap), area.top() + 40.0);
+            let center = Pos2::new(
+                area.right() - 64.0 - from_right * (size + gap),
+                area.top() + 40.0,
+            );
             let rect = Rect::from_center_size(center, Vec2::splat(size));
             let response = ui.interact(rect, egui::Id::unique(("shortcut", i)), Sense::click());
             let focused = self.home.focus == HomeFocus::Shortcut(i);
-            let t = ui.ctx().animate_bool_with_time(response.id, focused || response.hovered(), 0.15);
+            let t =
+                ui.ctx()
+                    .animate_bool_with_time(response.id, focused || response.hovered(), 0.15);
             if focused {
                 theme::selection_glow(&painter, rect, size / 2.0, 1.0, time);
             }
-            painter.circle_filled(center, size / 2.0, theme::lerp_color(Color32::from_black_alpha(90), theme::surface_hi(), t));
+            painter.circle_filled(
+                center,
+                size / 2.0,
+                theme::lerp_color(Color32::from_black_alpha(90), theme::surface_hi(), t),
+            );
             painter.circle_stroke(
                 center,
                 size / 2.0,
                 Stroke::new(
-                    if shortcut == Shortcut::Update { 1.4 } else { 1.0 },
+                    if shortcut == Shortcut::Update {
+                        1.4
+                    } else {
+                        1.0
+                    },
                     if shortcut == Shortcut::Update {
                         theme::accent().gamma_multiply(0.75)
                     } else {
@@ -435,26 +688,49 @@ impl App {
 /// Color que se desliza hacia `target` (transición suave entre consolas).
 fn animated_color(ctx: &egui::Context, key: &str, target: Color32) -> Color32 {
     let channel = |name: &str, value: u8| {
-        ctx.animate_value_with_time(egui::Id::unique((key, name)), f32::from(value), 0.45).round() as u8
+        ctx.animate_value_with_time(egui::Id::unique((key, name)), f32::from(value), 0.45)
+            .round() as u8
     };
-    Color32::from_rgb(channel("r", target.r()), channel("g", target.g()), channel("b", target.b()))
+    Color32::from_rgb(
+        channel("r", target.r()),
+        channel("g", target.g()),
+        channel("b", target.b()),
+    )
 }
 
-fn draw_shortcut_icon(painter: &egui::Painter, shortcut: Shortcut, center: Pos2, color: egui::Color32) {
+fn draw_shortcut_icon(
+    painter: &egui::Painter,
+    shortcut: Shortcut,
+    center: Pos2,
+    color: egui::Color32,
+) {
     let stroke = Stroke::new(2.2, color);
     match shortcut {
         Shortcut::Update => {
             // Flecha hacia abajo dentro de un círculo parcial (actualización disponible).
-            painter.line_segment([center + Vec2::new(0.0, -9.0), center + Vec2::new(0.0, 5.0)], stroke);
-            painter.line_segment([center + Vec2::new(-5.0, 0.0), center + Vec2::new(0.0, 5.5)], stroke);
-            painter.line_segment([center + Vec2::new(5.0, 0.0), center + Vec2::new(0.0, 5.5)], stroke);
-            painter.line_segment([center + Vec2::new(-7.0, 9.0), center + Vec2::new(7.0, 9.0)], stroke);
+            painter.line_segment(
+                [center + Vec2::new(0.0, -9.0), center + Vec2::new(0.0, 5.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [center + Vec2::new(-5.0, 0.0), center + Vec2::new(0.0, 5.5)],
+                stroke,
+            );
+            painter.line_segment(
+                [center + Vec2::new(5.0, 0.0), center + Vec2::new(0.0, 5.5)],
+                stroke,
+            );
+            painter.line_segment(
+                [center + Vec2::new(-7.0, 9.0), center + Vec2::new(7.0, 9.0)],
+                stroke,
+            );
         }
         Shortcut::Library => {
             // Carpeta.
             let body = Rect::from_center_size(center + Vec2::new(0.0, 2.0), Vec2::new(26.0, 18.0));
             painter.rect_stroke(body, 3, stroke, egui::StrokeKind::Middle);
-            let tab = Rect::from_min_size(body.left_top() + Vec2::new(0.0, -5.0), Vec2::new(11.0, 5.0));
+            let tab =
+                Rect::from_min_size(body.left_top() + Vec2::new(0.0, -5.0), Vec2::new(11.0, 5.0));
             painter.rect_stroke(tab, 2, stroke, egui::StrokeKind::Middle);
         }
         Shortcut::Plugins => {
@@ -464,7 +740,12 @@ fn draw_shortcut_icon(painter: &egui::Painter, shortcut: Shortcut, center: Pos2,
                 painter.rect_stroke(cell, 2, stroke, egui::StrokeKind::Middle);
             }
             let c = center + Vec2::new(5.5, -5.5);
-            let diamond = vec![c + Vec2::new(0.0, -5.5), c + Vec2::new(5.5, 0.0), c + Vec2::new(0.0, 5.5), c + Vec2::new(-5.5, 0.0)];
+            let diamond = vec![
+                c + Vec2::new(0.0, -5.5),
+                c + Vec2::new(5.5, 0.0),
+                c + Vec2::new(0.0, 5.5),
+                c + Vec2::new(-5.5, 0.0),
+            ];
             painter.add(egui::Shape::closed_line(diamond, stroke));
         }
         Shortcut::Settings => {
@@ -473,7 +754,10 @@ fn draw_shortcut_icon(painter: &egui::Painter, shortcut: Shortcut, center: Pos2,
             painter.circle_filled(center, 2.5, color);
             for (dx, dy) in [(0.0, -11.5), (0.0, 11.5), (-11.5, 0.0), (11.5, 0.0)] {
                 painter.line_segment(
-                    [center + Vec2::new(dx * 0.72, dy * 0.72), center + Vec2::new(dx, dy)],
+                    [
+                        center + Vec2::new(dx * 0.72, dy * 0.72),
+                        center + Vec2::new(dx, dy),
+                    ],
                     stroke,
                 );
             }
@@ -488,7 +772,13 @@ fn draw_shortcut_icon(painter: &egui::Painter, shortcut: Shortcut, center: Pos2,
                 })
                 .collect();
             painter.add(egui::Shape::line(points, stroke));
-            painter.line_segment([center + Vec2::new(0.0, -13.0), center + Vec2::new(0.0, -2.0)], stroke);
+            painter.line_segment(
+                [
+                    center + Vec2::new(0.0, -13.0),
+                    center + Vec2::new(0.0, -2.0),
+                ],
+                stroke,
+            );
         }
     }
 }
@@ -524,7 +814,6 @@ pub fn engine_short_name(system: System) -> &'static str {
 }
 
 pub fn engine_name(system: System) -> String {
-    let _ = Backend::Libretro { core: "" };
     format!("Motor {}", engine_short_name(system))
 }
 
@@ -532,12 +821,17 @@ pub fn install_progress_text(name: &str, progress: &titanyx_installer::Progress)
     use titanyx_installer::Progress;
     match progress {
         Progress::Resolving => format!("Buscando la última versión de {name}…"),
-        Progress::Downloading { done, total: Some(total) } => format!(
+        Progress::Downloading {
+            done,
+            total: Some(total),
+        } => format!(
             "Descargando {name}… {:.1} de {:.1} MB",
             *done as f64 / 1_048_576.0,
             *total as f64 / 1_048_576.0
         ),
-        Progress::Downloading { done, total: None } => format!("Descargando {name}… {:.1} MB", *done as f64 / 1_048_576.0),
+        Progress::Downloading { done, total: None } => {
+            format!("Descargando {name}… {:.1} MB", *done as f64 / 1_048_576.0)
+        }
         Progress::Verifying => format!("Verificando {name}…"),
         Progress::Extracting => format!("Instalando {name}…"),
     }

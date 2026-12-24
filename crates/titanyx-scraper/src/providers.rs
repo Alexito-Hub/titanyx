@@ -15,7 +15,10 @@ pub fn libretro_repo_name(system: &str) -> String {
 
 pub fn libretro_thumbnail_url(system: &str, kind: &str, title: &str) -> String {
     let repo = libretro_repo_name(system);
-    let safe: String = title.chars().map(|c| if FORBIDDEN.contains(&c) { '_' } else { c }).collect();
+    let safe: String = title
+        .chars()
+        .map(|c| if FORBIDDEN.contains(&c) { '_' } else { c })
+        .collect();
     format!(
         "{GITHUB_RAW_BASE}/{repo}/master/{kind}/{}.png",
         encode_path_segment(&safe)
@@ -66,7 +69,10 @@ pub fn best_tree_match<'a>(title: &str, entries: &'a [String]) -> Option<&'a str
 
     let mut best: Option<(f64, &'a str)> = None;
     for entry in entries {
-        let Some(stem) = entry.strip_suffix(".png").or_else(|| entry.strip_suffix(".PNG")) else {
+        let Some(stem) = entry
+            .strip_suffix(".png")
+            .or_else(|| entry.strip_suffix(".PNG"))
+        else {
             continue;
         };
         let stem_clean = strip_tags(stem);
@@ -83,8 +89,28 @@ pub fn best_tree_match<'a>(title: &str, entries: &'a [String]) -> Option<&'a str
             let next_tok = rest.split_whitespace().next().unwrap_or("");
             let is_sequel_marker = matches!(
                 next_tok,
-                "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "x" | "xx" | "ii" | "iii" | "iv" | "v"
-                    | "ex" | "dx" | "plus" | "zero" | "turbo" | "special" | "alpha" | "gaiden" | "advance"
+                "2" | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "x"
+                    | "xx"
+                    | "ii"
+                    | "iii"
+                    | "iv"
+                    | "v"
+                    | "ex"
+                    | "dx"
+                    | "plus"
+                    | "zero"
+                    | "turbo"
+                    | "special"
+                    | "alpha"
+                    | "gaiden"
+                    | "advance"
             );
             let ratio = query_norm.len() as f64 / cand_norm.len().max(1) as f64;
             if is_sequel_marker {
@@ -99,7 +125,10 @@ pub fn best_tree_match<'a>(title: &str, entries: &'a [String]) -> Option<&'a str
             0.78 + 0.16 * ratio
         } else {
             let cand_tokens: Vec<&str> = cand_norm.split_whitespace().collect();
-            let hits = query_tokens.iter().filter(|qt| cand_tokens.contains(qt)).count();
+            let hits = query_tokens
+                .iter()
+                .filter(|qt| cand_tokens.contains(qt))
+                .count();
             if hits == 0 {
                 continue;
             }
@@ -181,7 +210,9 @@ pub fn encode_path_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -194,7 +225,11 @@ mod tests {
 
     #[test]
     fn escapes_title_to_github_raw() {
-        let url = libretro_thumbnail_url("Sony - PlayStation 2", "Named_Boxarts", "Ratchet & Clank (USA)");
+        let url = libretro_thumbnail_url(
+            "Sony - PlayStation 2",
+            "Named_Boxarts",
+            "Ratchet & Clank (USA)",
+        );
         assert_eq!(
             url,
             "https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation_2/master/Named_Boxarts/Ratchet%20_%20Clank%20%28USA%29.png"

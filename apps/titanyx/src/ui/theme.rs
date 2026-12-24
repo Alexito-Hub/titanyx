@@ -5,11 +5,12 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke,
+    StrokeKind, Vec2, epaint,
+};
 use titanyx_launcher::System;
 use titanyx_plugins::ThemeSpec;
-use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, epaint,
-};
 
 /// Paleta activa. Empieza con el tema oscuro de serie; un plugin de tema la
 /// sustituye en caliente con [`set_theme`].
@@ -39,7 +40,13 @@ impl Colors {
     }
 
     /// Los tonos intermedios se derivan de los cinco básicos del tema.
-    fn derive(bg: Color32, surface: Color32, text: Color32, muted: Color32, accent: Color32) -> Self {
+    fn derive(
+        bg: Color32,
+        surface: Color32,
+        text: Color32,
+        muted: Color32,
+        accent: Color32,
+    ) -> Self {
         Self {
             bg,
             bg_top: lerp_color(bg, surface, 0.6),
@@ -65,15 +72,33 @@ fn colors() -> std::sync::RwLockReadGuard<'static, Colors> {
     COLORS.read().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn bg() -> Color32 { colors().bg }
-pub fn bg_top() -> Color32 { colors().bg_top }
-pub fn surface() -> Color32 { colors().surface }
-pub fn surface_hi() -> Color32 { colors().surface_hi }
-pub fn line() -> Color32 { colors().line }
-pub fn text() -> Color32 { colors().text }
-pub fn muted() -> Color32 { colors().muted }
-pub fn accent() -> Color32 { colors().accent }
-pub fn accent_deep() -> Color32 { colors().accent_deep }
+pub fn bg() -> Color32 {
+    colors().bg
+}
+pub fn bg_top() -> Color32 {
+    colors().bg_top
+}
+pub fn surface() -> Color32 {
+    colors().surface
+}
+pub fn surface_hi() -> Color32 {
+    colors().surface_hi
+}
+pub fn line() -> Color32 {
+    colors().line
+}
+pub fn text() -> Color32 {
+    colors().text
+}
+pub fn muted() -> Color32 {
+    colors().muted
+}
+pub fn accent() -> Color32 {
+    colors().accent
+}
+pub fn accent_deep() -> Color32 {
+    colors().accent_deep
+}
 pub const DANGER: Color32 = Color32::from_rgb(0xE5, 0x3A, 0x4F);
 pub const WARN: Color32 = Color32::from_rgb(0xF2, 0xB1, 0x3C);
 
@@ -92,7 +117,9 @@ pub fn set_theme(ctx: &egui::Context, spec: Option<&ThemeSpec>) {
             colors.tiles = spec
                 .tiles
                 .iter()
-                .filter_map(|(system, [top, bottom])| Some((system.clone(), (hex(top)?, hex(bottom)?))))
+                .filter_map(|(system, [top, bottom])| {
+                    Some((system.clone(), (hex(top)?, hex(bottom)?)))
+                })
                 .collect();
             colors
         }
@@ -104,11 +131,16 @@ pub fn set_theme(ctx: &egui::Context, spec: Option<&ThemeSpec>) {
 /// `#RRGGBB` → color (los plugins ya vienen validados).
 fn hex(text: &str) -> Option<Color32> {
     let value = u32::from_str_radix(text.strip_prefix('#')?, 16).ok()?;
-    Some(Color32::from_rgb((value >> 16) as u8, (value >> 8) as u8, value as u8))
+    Some(Color32::from_rgb(
+        (value >> 16) as u8,
+        (value >> 8) as u8,
+        value as u8,
+    ))
 }
 
 fn luminance(color: Color32) -> f32 {
-    (0.2126 * f32::from(color.r()) + 0.7152 * f32::from(color.g()) + 0.0722 * f32::from(color.b())) / 255.0
+    (0.2126 * f32::from(color.r()) + 0.7152 * f32::from(color.g()) + 0.0722 * f32::from(color.b()))
+        / 255.0
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -149,7 +181,11 @@ pub fn palette(system: System) -> Palette {
 
 pub fn apply(ctx: &egui::Context) {
     let c = colors().clone();
-    let mut visuals = if c.is_light() { egui::Visuals::light() } else { egui::Visuals::dark() };
+    let mut visuals = if c.is_light() {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
     visuals.panel_fill = c.bg;
     visuals.window_fill = c.surface;
     visuals.extreme_bg_color = c.surface;
@@ -165,11 +201,17 @@ pub fn apply(ctx: &egui::Context) {
     visuals.widgets.hovered.corner_radius = CornerRadius::same(12);
     visuals.widgets.active.corner_radius = CornerRadius::same(12);
     // El tema lo decide Titanyx (o el plugin), no el modo claro/oscuro de Windows.
-    ctx.set_theme(if c.is_light() { egui::Theme::Light } else { egui::Theme::Dark });
+    ctx.set_theme(if c.is_light() {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
     ctx.all_styles_mut(|style| {
         style.visuals = visuals.clone();
         use egui::TextStyle::*;
-        style.text_styles.insert(Heading, FontId::proportional(30.0));
+        style
+            .text_styles
+            .insert(Heading, FontId::proportional(30.0));
         style.text_styles.insert(Body, FontId::proportional(16.0));
         style.text_styles.insert(Button, FontId::proportional(16.0));
         style.text_styles.insert(Small, FontId::proportional(13.0));
@@ -186,11 +228,26 @@ pub fn font(size: f32) -> FontId {
 /// suavizado), para las tarjetas.
 pub fn gradient_rect(painter: &Painter, rect: Rect, radius: f32, top: Color32, bottom: Color32) {
     let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
-    let color_at = |y: f32| lerp_color(top, bottom, ((y - rect.top()) / rect.height()).clamp(0.0, 1.0));
+    let color_at = |y: f32| {
+        lerp_color(
+            top,
+            bottom,
+            ((y - rect.top()) / rect.height()).clamp(0.0, 1.0),
+        )
+    };
     let corners = [
-        (Pos2::new(rect.right() - radius, rect.top() + radius), -90.0f32),
-        (Pos2::new(rect.right() - radius, rect.bottom() - radius), 0.0),
-        (Pos2::new(rect.left() + radius, rect.bottom() - radius), 90.0),
+        (
+            Pos2::new(rect.right() - radius, rect.top() + radius),
+            -90.0f32,
+        ),
+        (
+            Pos2::new(rect.right() - radius, rect.bottom() - radius),
+            0.0,
+        ),
+        (
+            Pos2::new(rect.left() + radius, rect.bottom() - radius),
+            90.0,
+        ),
         (Pos2::new(rect.left() + radius, rect.top() + radius), 180.0),
     ];
     let mut mesh = Mesh::default();
@@ -210,7 +267,12 @@ pub fn gradient_rect(painter: &Painter, rect: Rect, radius: f32, top: Color32, b
     }
     painter.add(Shape::mesh(mesh));
     // El borde de la malla no tiene antialiasing: un trazo fino lo suaviza.
-    painter.rect_stroke(rect, radius as u8, Stroke::new(1.0, lerp_color(top, bottom, 0.5)), StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        radius as u8,
+        Stroke::new(1.0, lerp_color(top, bottom, 0.5)),
+        StrokeKind::Inside,
+    );
 }
 
 pub fn soft_shadow(painter: &Painter, rect: Rect, radius: u8, strength: f32) {
@@ -248,7 +310,12 @@ pub fn selection_ring(painter: &Painter, rect: Rect, radius: f32, strength: f32,
     }
     let pulse = pulse(time);
     let outer = rect.expand(7.0);
-    painter.rect_stroke(outer, (radius + 7.0) as u8, Stroke::new(3.5, text().gamma_multiply(strength)), StrokeKind::Middle);
+    painter.rect_stroke(
+        outer,
+        (radius + 7.0) as u8,
+        Stroke::new(3.5, text().gamma_multiply(strength)),
+        StrokeKind::Middle,
+    );
     painter.rect_stroke(
         outer.expand(3.0),
         (radius + 10.0) as u8,
@@ -265,7 +332,12 @@ pub fn button_glyph(painter: &Painter, center: Pos2, letter: &str, fill: Color32
 
 /// Recorta con "…" para que quepa en `max_width`.
 pub fn elide(painter: &Painter, text: &str, font_id: &FontId, max_width: f32) -> String {
-    let width = |s: &str| painter.layout_no_wrap(s.to_owned(), font_id.clone(), Color32::WHITE).size().x;
+    let width = |s: &str| {
+        painter
+            .layout_no_wrap(s.to_owned(), font_id.clone(), Color32::WHITE)
+            .size()
+            .x
+    };
     if width(text) <= max_width {
         return text.to_owned();
     }
@@ -282,7 +354,12 @@ pub fn elide(painter: &Painter, text: &str, font_id: &FontId, max_width: f32) ->
 
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), mix(a.a(), b.a()))
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
 }
 
 /// Barra de progreso redondeada; `None` = indeterminada (barrido animado).
@@ -290,12 +367,18 @@ pub fn progress_bar(painter: &Painter, rect: Rect, fraction: Option<f32>, time: 
     let radius = (rect.height() / 2.0) as u8;
     painter.rect_filled(rect, radius, surface_hi());
     let fill = match fraction {
-        Some(f) => Rect::from_min_size(rect.min, Vec2::new(rect.width() * f.clamp(0.0, 1.0), rect.height())),
+        Some(f) => Rect::from_min_size(
+            rect.min,
+            Vec2::new(rect.width() * f.clamp(0.0, 1.0), rect.height()),
+        ),
         None => {
             let t = (time * 0.8).fract() as f32;
             let w = rect.width() * 0.3;
             let x = rect.left() - w + (rect.width() + w) * t;
-            Rect::from_min_max(Pos2::new(x.max(rect.left()), rect.top()), Pos2::new((x + w).min(rect.right()), rect.bottom()))
+            Rect::from_min_max(
+                Pos2::new(x.max(rect.left()), rect.top()),
+                Pos2::new((x + w).min(rect.right()), rect.bottom()),
+            )
         }
     };
     if fill.width() > 1.0 {
@@ -308,10 +391,16 @@ pub fn cover_uv(image: Vec2, target: Vec2) -> Rect {
     let (ia, ta) = (image.x / image.y.max(1.0), target.x / target.y.max(1.0));
     if ia > ta {
         let w = ta / ia;
-        Rect::from_min_max(Pos2::new((1.0 - w) / 2.0, 0.0), Pos2::new((1.0 + w) / 2.0, 1.0))
+        Rect::from_min_max(
+            Pos2::new((1.0 - w) / 2.0, 0.0),
+            Pos2::new((1.0 + w) / 2.0, 1.0),
+        )
     } else {
         let h = ia / ta;
-        Rect::from_min_max(Pos2::new(0.0, (1.0 - h) / 2.0), Pos2::new(1.0, (1.0 + h) / 2.0))
+        Rect::from_min_max(
+            Pos2::new(0.0, (1.0 - h) / 2.0),
+            Pos2::new(1.0, (1.0 + h) / 2.0),
+        )
     }
 }
 
@@ -325,20 +414,36 @@ const DISPLAY: &str = "display";
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let fonts_dir = std::env::var_os("WINDIR").map(|w| std::path::PathBuf::from(w).join("Fonts"));
-    let load = |file: &str| fonts_dir.as_ref().and_then(|dir| std::fs::read(dir.join(file)).ok());
+    let load = |file: &str| {
+        fonts_dir
+            .as_ref()
+            .and_then(|dir| std::fs::read(dir.join(file)).ok())
+    };
 
     if let Some(bytes) = load("segoeui.ttf") {
-        fonts.font_data.insert("segoe".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            "segoe".into(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
         if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
             list.insert(0, "segoe".into());
         }
     }
-    let mut display = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    let mut display = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
     if let Some(bytes) = load("bahnschrift.ttf") {
-        fonts.font_data.insert("bahnschrift".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            "bahnschrift".into(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
         display.insert(0, "bahnschrift".into());
     }
-    fonts.families.insert(egui::FontFamily::Name(DISPLAY.into()), display);
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(DISPLAY.into()), display);
     ctx.set_fonts(fonts);
 }
 
@@ -359,7 +464,13 @@ pub fn aurora(painter: &Painter, rect: Rect, tint: Color32, time: f64, strength:
     let bands = [
         (0.30, 0.10, 0.9, 0.55, tint),
         (0.42, 0.13, 1.3, 0.35, lerp_color(tint, accent(), 0.5)),
-        (0.22, 0.08, 0.6, 0.30, lerp_color(tint, Color32::WHITE, 0.25)),
+        (
+            0.22,
+            0.08,
+            0.6,
+            0.30,
+            lerp_color(tint, Color32::WHITE, 0.25),
+        ),
     ];
     const COLUMNS: usize = 48;
     for (k, (center, amplitude, speed, alpha, color)) in bands.into_iter().enumerate() {
@@ -388,8 +499,17 @@ pub fn aurora(painter: &Painter, rect: Rect, tint: Color32, time: f64, strength:
         painter.add(Shape::mesh(mesh));
     }
     // Viñeta inferior para dar profundidad y legibilidad al pie.
-    let bottom = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - rect.height() * 0.35), rect.max);
-    gradient_rect(painter, bottom, 0.0, Color32::TRANSPARENT, base.gamma_multiply(0.85));
+    let bottom = Rect::from_min_max(
+        Pos2::new(rect.left(), rect.bottom() - rect.height() * 0.35),
+        rect.max,
+    );
+    gradient_rect(
+        painter,
+        bottom,
+        0.0,
+        Color32::TRANSPARENT,
+        base.gamma_multiply(0.85),
+    );
 }
 
 /// Contorno con esquinas cortadas (chaflán): el «marco de escenario».
@@ -407,14 +527,35 @@ pub fn chamfer_path(rect: Rect, cut: f32) -> Vec<Pos2> {
 }
 
 pub fn chamfer_frame(painter: &Painter, rect: Rect, cut: f32, fill: Color32, stroke: Stroke) {
-    painter.add(Shape::convex_polygon(chamfer_path(rect, cut), fill, Stroke::NONE));
+    painter.add(Shape::convex_polygon(
+        chamfer_path(rect, cut),
+        fill,
+        Stroke::NONE,
+    ));
     painter.add(Shape::closed_line(chamfer_path(rect, cut), stroke));
 }
 
 /// Botón inclinado (paralelogramo) con degradado y brillo al enfocarlo.
-pub fn slanted_button(ui: &mut egui::Ui, rect: Rect, label: &str, id: egui::Id, focused: bool, enabled: bool) -> egui::Response {
-    let response = ui.interact(rect, id, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    let hot = ui.ctx().animate_bool_with_time(id, enabled && (focused || response.hovered()), 0.15);
+pub fn slanted_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    label: &str,
+    id: egui::Id,
+    focused: bool,
+    enabled: bool,
+) -> egui::Response {
+    let response = ui.interact(
+        rect,
+        id,
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let hot = ui
+        .ctx()
+        .animate_bool_with_time(id, enabled && (focused || response.hovered()), 0.15);
     let painter = ui.painter();
     let skew = rect.height() * 0.32;
     let points = vec![
@@ -424,11 +565,19 @@ pub fn slanted_button(ui: &mut egui::Ui, rect: Rect, label: &str, id: egui::Id, 
         rect.left_bottom(),
     ];
     if hot > 0.01 {
-        let glow = epaint::Shadow { offset: [0, 6], blur: 26, spread: 0, color: accent().gamma_multiply(0.45 * hot) };
+        let glow = epaint::Shadow {
+            offset: [0, 6],
+            blur: 26,
+            spread: 0,
+            color: accent().gamma_multiply(0.45 * hot),
+        };
         painter.add(glow.as_shape(rect.shrink2(Vec2::new(skew / 2.0, 0.0)), 8));
     }
     let (top, bottom) = if enabled {
-        (lerp_color(accent(), Color32::WHITE, 0.15 * hot), accent_deep())
+        (
+            lerp_color(accent(), Color32::WHITE, 0.15 * hot),
+            accent_deep(),
+        )
     } else {
         (surface_hi(), surface())
     };
@@ -441,23 +590,54 @@ pub fn slanted_button(ui: &mut egui::Ui, rect: Rect, label: &str, id: egui::Id, 
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     painter.add(Shape::mesh(mesh));
-    painter.add(Shape::closed_line(points, Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.18 + 0.3 * hot))));
-    let ink = if enabled { Color32::from_rgb(0x08, 0x12, 0x16) } else { muted() };
-    painter.text(rect.center(), Align2::CENTER_CENTER, label, display(21.0), ink);
+    painter.add(Shape::closed_line(
+        points,
+        Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.18 + 0.3 * hot)),
+    ));
+    let ink = if enabled {
+        Color32::from_rgb(0x08, 0x12, 0x16)
+    } else {
+        muted()
+    };
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        display(21.0),
+        ink,
+    );
     response
 }
 
 /// Chip informativo con icono dibujado; devuelve su rectángulo.
-pub fn chip(painter: &Painter, left_center: Pos2, label: &str, icon: impl Fn(&Painter, Pos2, Color32)) -> Rect {
+pub fn chip(
+    painter: &Painter,
+    left_center: Pos2,
+    label: &str,
+    icon: impl Fn(&Painter, Pos2, Color32),
+) -> Rect {
     let galley = painter.layout_no_wrap(label.to_owned(), font(13.0), text());
     let rect = Rect::from_min_size(
         Pos2::new(left_center.x, left_center.y - 15.0),
         Vec2::new(galley.size().x + 44.0, 30.0),
     );
     painter.rect_filled(rect, 15, Color32::from_black_alpha(90));
-    painter.rect_stroke(rect, 15, Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.10)), StrokeKind::Inside);
-    icon(painter, Pos2::new(rect.left() + 17.0, rect.center().y), accent());
-    painter.galley(Pos2::new(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0), galley, text());
+    painter.rect_stroke(
+        rect,
+        15,
+        Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.10)),
+        StrokeKind::Inside,
+    );
+    icon(
+        painter,
+        Pos2::new(rect.left() + 17.0, rect.center().y),
+        accent(),
+    );
+    painter.galley(
+        Pos2::new(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        text(),
+    );
     rect
 }
 
@@ -470,12 +650,44 @@ pub fn logo_mark(painter: &Painter, center: Pos2, size: f32) {
     let scale = size / 128.0;
     let origin = center - Vec2::splat(size / 2.0);
     let points = |coords: &[(f32, f32)]| -> Vec<Pos2> {
-        coords.iter().map(|&(x, y)| origin + Vec2::new(x, y) * scale).collect()
+        coords
+            .iter()
+            .map(|&(x, y)| origin + Vec2::new(x, y) * scale)
+            .collect()
     };
-    let shield = points(&[(20.0, 8.0), (108.0, 8.0), (120.0, 20.0), (120.0, 90.0), (64.0, 120.0), (8.0, 90.0), (8.0, 20.0)]);
+    let shield = points(&[
+        (20.0, 8.0),
+        (108.0, 8.0),
+        (120.0, 20.0),
+        (120.0, 90.0),
+        (64.0, 120.0),
+        (8.0, 90.0),
+        (8.0, 20.0),
+    ]);
     painter.add(Shape::convex_polygon(shield.clone(), SHIELD, Stroke::NONE));
-    painter.add(Shape::closed_line(shield, Stroke::new((3.5 * scale).max(1.2), ACCENT)));
-    painter.add(Shape::convex_polygon(points(&[(30.0, 28.0), (98.0, 28.0), (92.0, 40.0), (36.0, 40.0)]), INK, Stroke::NONE));
-    painter.add(Shape::convex_polygon(points(&[(55.0, 40.0), (73.0, 40.0), (73.0, 62.0), (55.0, 74.0)]), INK, Stroke::NONE));
-    painter.add(Shape::convex_polygon(points(&[(55.0, 80.0), (73.0, 68.0), (73.0, 94.0), (64.0, 102.0), (55.0, 94.0)]), ACCENT, Stroke::NONE));
+    painter.add(Shape::closed_line(
+        shield,
+        Stroke::new((3.5 * scale).max(1.2), ACCENT),
+    ));
+    painter.add(Shape::convex_polygon(
+        points(&[(30.0, 28.0), (98.0, 28.0), (92.0, 40.0), (36.0, 40.0)]),
+        INK,
+        Stroke::NONE,
+    ));
+    painter.add(Shape::convex_polygon(
+        points(&[(55.0, 40.0), (73.0, 40.0), (73.0, 62.0), (55.0, 74.0)]),
+        INK,
+        Stroke::NONE,
+    ));
+    painter.add(Shape::convex_polygon(
+        points(&[
+            (55.0, 80.0),
+            (73.0, 68.0),
+            (73.0, 94.0),
+            (64.0, 102.0),
+            (55.0, 94.0),
+        ]),
+        ACCENT,
+        Stroke::NONE,
+    ));
 }

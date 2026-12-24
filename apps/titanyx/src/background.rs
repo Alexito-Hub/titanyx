@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crossbeam_channel::{Receiver, Sender};
+use eframe::egui;
 use titanyx_launcher::{System, detect::clean_display_title};
 use titanyx_library::Catalog;
 use titanyx_scraper::{ScrapeJob, ScrapeOutcome, ScraperConfig};
-use crossbeam_channel::{Receiver, Sender};
-use eframe::egui;
 
 /// Juegos leídos de SQLite por lote: la cola nunca contiene la biblioteca entera.
 const BATCH: u32 = 32;
@@ -37,7 +37,11 @@ impl Handle {
     }
 }
 
-pub fn spawn(catalog_path: PathBuf, media_dir: PathBuf, ctx: egui::Context) -> anyhow::Result<Handle> {
+pub fn spawn(
+    catalog_path: PathBuf,
+    media_dir: PathBuf,
+    ctx: egui::Context,
+) -> anyhow::Result<Handle> {
     let paused = Arc::new(AtomicBool::new(false));
     let (updates_tx, updates) = crossbeam_channel::bounded(1);
     let worker_paused = paused.clone();
@@ -67,7 +71,10 @@ async fn run(
         Ok(catalog) => catalog,
         Err(error) => return tracing::error!(%error, "catálogo no disponible"),
     };
-    let config = ScraperConfig { media_dir, ..Default::default() };
+    let config = ScraperConfig {
+        media_dir,
+        ..Default::default()
+    };
     let (scraper, mut outcomes) = match titanyx_scraper::spawn(config) {
         Ok(pair) => pair,
         Err(error) => return tracing::error!(%error, "scraper no disponible"),
@@ -88,16 +95,23 @@ async fn run(
             let clean_title = clean_display_title(&game.title, &game.system);
             let job = ScrapeJob {
                 game_id: game.id,
-                system_db_name: System::from_id(&game.system).map_or("", System::thumbnails_db).to_owned(),
+                system_db_name: System::from_id(&game.system)
+                    .map_or("", System::thumbnails_db)
+                    .to_owned(),
                 title: clean_title,
+                file_stem: titanyx_library::boxart_stem(game.id, &game.path),
             };
             if !scraper.submit(job).await {
                 return;
             }
         }
         for _ in 0..pending {
-            let Some(outcome) = outcomes.recv().await else { return };
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            let Some(outcome) = outcomes.recv().await else {
+                return;
+            };
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
             let found = matches!(outcome, ScrapeOutcome::Found { .. });
             let result = match &outcome {
                 ScrapeOutcome::Found { game_id, boxart } => {

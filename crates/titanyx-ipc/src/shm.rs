@@ -14,9 +14,12 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use memmap2::MmapMut;
 
+use crate::controls::MAX_PLAYERS;
+
 pub const SHM_MAGIC: u32 = 0x4155_5246; // "AURF"
-pub const MAX_FB_WIDTH: u32 = 1280;
-pub const MAX_FB_HEIGHT: u32 = 1024;
+/// Cabe 1080p y PS2 a 2x. El fichero solo ocupa RAM en la parte que se usa.
+pub const MAX_FB_WIDTH: u32 = 1920;
+pub const MAX_FB_HEIGHT: u32 = 1440;
 pub const SLOT_BYTES: usize = (MAX_FB_WIDTH as usize) * (MAX_FB_HEIGHT as usize) * 4;
 pub const HEADER_SIZE: usize = 128;
 pub const SHM_TOTAL_BYTES: usize = HEADER_SIZE + SLOT_BYTES * 2;
@@ -31,10 +34,9 @@ struct ShmHeader {
     volume_pct: AtomicU32,
     muted: AtomicU32,
     auto_save_on_exit: AtomicU32,
-    kb_buttons: AtomicU32,
+    /// Teclado de cada jugador: bit `n` = `PadTarget` con valor `n`.
+    keyboard: [AtomicU32; MAX_PLAYERS],
     paused: AtomicU32,
-    _pad0: u32,
-    _pad1: u32,
     frame_seq: AtomicU64,
 }
 
@@ -48,7 +50,9 @@ pub struct ShmHost {
 
 impl std::fmt::Debug for ShmHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ShmHost").field("path", &self.path).finish_non_exhaustive()
+        f.debug_struct("ShmHost")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
     }
 }
 
@@ -71,17 +75,24 @@ impl ShmHost {
         file.set_len(SHM_TOTAL_BYTES as u64)?;
         // SAFETY: el fichero tiene tamaño fijo `SHM_TOTAL_BYTES` y solo lo comparten Titanyx y su runner hijo.
         let mmap = unsafe { MmapMut::map_mut(&file)? };
-        let host = Self { path, mmap: Some(mmap) };
+        let host = Self {
+            path,
+            mmap: Some(mmap),
+        };
         let hdr = host.header();
         hdr.magic.store(SHM_MAGIC, Ordering::Relaxed);
         hdr.width.store(0, Ordering::Relaxed);
         hdr.height.store(0, Ordering::Relaxed);
         hdr.aspect_x1000.store(1333, Ordering::Relaxed);
         hdr.fps_x100.store(0, Ordering::Relaxed);
-        hdr.volume_pct.store(u32::from(volume_pct.min(100)), Ordering::Relaxed);
+        hdr.volume_pct
+            .store(u32::from(volume_pct.min(100)), Ordering::Relaxed);
         hdr.muted.store(u32::from(muted), Ordering::Relaxed);
-        hdr.auto_save_on_exit.store(u32::from(auto_save_on_exit), Ordering::Relaxed);
-        hdr.kb_buttons.store(0, Ordering::Relaxed);
+        hdr.auto_save_on_exit
+            .store(u32::from(auto_save_on_exit), Ordering::Relaxed);
+        hdr.keyboard
+            .iter()
+            .for_each(|mask| mask.store(0, Ordering::Relaxed));
         hdr.paused.store(0, Ordering::Relaxed);
         hdr.frame_seq.store(0, Ordering::Release);
         Ok(host)
@@ -97,22 +108,30 @@ impl ShmHost {
         unsafe { &*(mmap.as_ptr().cast::<ShmHeader>()) }
     }
 
-    pub fn set_keyboard_buttons(&self, buttons: u16) {
-        self.header().kb_buttons.store(u32::from(buttons), Ordering::Relaxed);
+    /// Teclas que mantiene pulsadas cada jugador, como máscara de `PadTarget`.
+    pub fn set_keyboard(&self, masks: [u32; MAX_PLAYERS]) {
+        for (slot, mask) in self.header().keyboard.iter().zip(masks) {
+            slot.store(mask, Ordering::Relaxed);
+        }
     }
 
     pub fn set_audio(&self, volume_pct: u8, muted: bool) {
         let hdr = self.header();
-        hdr.volume_pct.store(u32::from(volume_pct.min(100)), Ordering::Relaxed);
+        hdr.volume_pct
+            .store(u32::from(volume_pct.min(100)), Ordering::Relaxed);
         hdr.muted.store(u32::from(muted), Ordering::Relaxed);
     }
 
     pub fn set_auto_save_on_exit(&self, enabled: bool) {
-        self.header().auto_save_on_exit.store(u32::from(enabled), Ordering::Relaxed);
+        self.header()
+            .auto_save_on_exit
+            .store(u32::from(enabled), Ordering::Relaxed);
     }
 
     pub fn set_paused(&self, paused: bool) {
-        self.header().paused.store(u32::from(paused), Ordering::Relaxed);
+        self.header()
+            .paused
+            .store(u32::from(paused), Ordering::Relaxed);
     }
 
     pub fn fps(&self) -> f32 {
@@ -121,7 +140,11 @@ impl ShmHost {
 
     pub fn aspect_ratio(&self) -> f32 {
         let raw = self.header().aspect_x1000.load(Ordering::Relaxed);
-        if raw < 300 || raw > 4000 { 4.0 / 3.0 } else { raw as f32 / 1000.0 }
+        if raw < 300 || raw > 4000 {
+            4.0 / 3.0
+        } else {
+            raw as f32 / 1000.0
+        }
     }
 
     /// Copia el frame RGBA8 más reciente si avanzó respecto a `last_seq`.
@@ -178,13 +201,19 @@ impl ShmClient {
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         if file.metadata()?.len() < SHM_TOTAL_BYTES as u64 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "framebuffer compartido incompleto"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "framebuffer compartido incompleto",
+            ));
         }
         // SAFETY: `ShmHost` garantiza tamaño fijo `SHM_TOTAL_BYTES` mientras dure la sesión.
         let mmap = unsafe { MmapMut::map_mut(&file)? };
         let client = Self { mmap };
         if client.header().magic.load(Ordering::Acquire) != SHM_MAGIC {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "cabecera SHM inválida"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cabecera SHM inválida",
+            ));
         }
         Ok(client)
     }
@@ -206,7 +235,11 @@ impl ShmClient {
         if total > SLOT_BYTES || rgba.len() < row_src * (h as usize) {
             return;
         }
-        let next_seq = self.header().frame_seq.load(Ordering::Relaxed).wrapping_add(1);
+        let next_seq = self
+            .header()
+            .frame_seq
+            .load(Ordering::Relaxed)
+            .wrapping_add(1);
         let slot = (next_seq & 1) as usize;
         let offset = HEADER_SIZE + slot * SLOT_BYTES;
         if row_src == row_dst {
@@ -228,8 +261,8 @@ impl ShmClient {
         hdr.frame_seq.store(next_seq, Ordering::Release);
     }
 
-    pub fn keyboard_buttons(&self) -> u16 {
-        self.header().kb_buttons.load(Ordering::Relaxed) as u16
+    pub fn keyboard(&self) -> [u32; MAX_PLAYERS] {
+        std::array::from_fn(|player| self.header().keyboard[player].load(Ordering::Relaxed))
     }
 
     pub fn audio_gain(&self) -> f32 {
@@ -251,12 +284,13 @@ mod tests {
 
     #[test]
     fn roundtrips_frames_and_controls_in_shm() {
-        let path = std::env::temp_dir().join(format!("titanyx-shm-test-{}.shm", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("titanyx-shm-test-{}.shm", std::process::id()));
         let host = ShmHost::create(path.clone(), 80, false, true).unwrap();
         let mut client = ShmClient::open(&path).unwrap();
 
-        host.set_keyboard_buttons(0b1010);
-        assert_eq!(client.keyboard_buttons(), 0b1010);
+        host.set_keyboard([0b1010, 1 << 23, 0, 1]);
+        assert_eq!(client.keyboard(), [0b1010, 1 << 23, 0, 1]);
         assert!((client.audio_gain() - 0.8).abs() < 0.01);
         assert!(client.auto_save_on_exit());
 

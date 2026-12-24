@@ -190,7 +190,9 @@ impl LocalStore {
     }
 
     pub fn list(&self) -> Vec<InstalledLocalPlugin> {
-        let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
         let mut plugins: Vec<InstalledLocalPlugin> = entries
             .flatten()
             .filter_map(|entry| {
@@ -224,14 +226,21 @@ impl LocalStore {
         if path.is_file() && is_archive_path(path) {
             return self.install_from_archive(path, titanyx);
         }
-        let manifest_path = if path.is_dir() { path.join(LOCAL_MANIFEST_FILE) } else { path.to_path_buf() };
+        let manifest_path = if path.is_dir() {
+            path.join(LOCAL_MANIFEST_FILE)
+        } else {
+            path.to_path_buf()
+        };
         let mut manifest = read_and_validate_manifest(&manifest_path, titanyx)?;
 
-        let base_dir = manifest_path.parent().map(normalize_existing).unwrap_or_else(|| PathBuf::from("."));
+        let base_dir = manifest_path
+            .parent()
+            .map(normalize_existing)
+            .unwrap_or_else(|| PathBuf::from("."));
         resolve_runner_paths(&mut manifest, &base_dir);
 
-        let serialized =
-            toml::to_string_pretty(&manifest).map_err(|e| LocalStoreError::Invalid(e.to_string()))?;
+        let serialized = toml::to_string_pretty(&manifest)
+            .map_err(|e| LocalStoreError::Invalid(e.to_string()))?;
         let dir = self.root.join(&manifest.id);
         std::fs::create_dir_all(&dir)?;
         write_manifest_atomic(&dir, serialized.as_bytes())?;
@@ -245,18 +254,23 @@ impl LocalStore {
     ) -> Result<InstalledLocalPlugin, LocalStoreError> {
         std::fs::create_dir_all(&self.root)?;
         let root_norm = normalize_existing(&self.root);
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
         let staging = root_norm.join(format!(".staging-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&staging)?;
 
         let outcome = (|| -> Result<InstalledLocalPlugin, LocalStoreError> {
             let file = std::fs::File::open(archive_path)?;
-            let mut zip = zip::ZipArchive::new(file).map_err(|e| LocalStoreError::Extract(e.to_string()))?;
+            let mut zip =
+                zip::ZipArchive::new(file).map_err(|e| LocalStoreError::Extract(e.to_string()))?;
             // `extract` rechaza rutas con `..` o absolutas (protección zip-slip).
-            zip.extract(&staging).map_err(|e| LocalStoreError::Extract(e.to_string()))?;
+            zip.extract(&staging)
+                .map_err(|e| LocalStoreError::Extract(e.to_string()))?;
 
             let content_root = find_extracted_root(&staging)?;
-            let mut manifest = read_and_validate_manifest(&content_root.join(LOCAL_MANIFEST_FILE), titanyx)?;
+            let mut manifest =
+                read_and_validate_manifest(&content_root.join(LOCAL_MANIFEST_FILE), titanyx)?;
 
             let target = root_norm.join(&manifest.id);
             resolve_runner_paths(&mut manifest, &target);
@@ -266,8 +280,8 @@ impl LocalStore {
                 preserve_user_data(&target, &content_root)?;
             }
 
-            let serialized =
-                toml::to_string_pretty(&manifest).map_err(|e| LocalStoreError::Invalid(e.to_string()))?;
+            let serialized = toml::to_string_pretty(&manifest)
+                .map_err(|e| LocalStoreError::Invalid(e.to_string()))?;
             write_manifest_atomic(&content_root, serialized.as_bytes())?;
 
             let backup = root_norm.join(format!(".backup-{}-{stamp}", manifest.id));
@@ -283,7 +297,10 @@ impl LocalStore {
             if backup.exists() {
                 let _ = std::fs::remove_dir_all(&backup);
             }
-            Ok(InstalledLocalPlugin { manifest, dir: target })
+            Ok(InstalledLocalPlugin {
+                manifest,
+                dir: target,
+            })
         })();
 
         if staging.exists() {
@@ -419,7 +436,11 @@ fn heal_relocated_runner_paths(manifest: &mut LocalPluginManifest, dir: &Path) {
         }
         let norm_raw = raw.replace('/', "\\");
         let norm_old = raw_workdir.replace('/', "\\");
-        let prefix = if norm_old.ends_with('\\') { norm_old } else { format!("{norm_old}\\") };
+        let prefix = if norm_old.ends_with('\\') {
+            norm_old
+        } else {
+            format!("{norm_old}\\")
+        };
         if norm_raw.len() > prefix.len() && norm_raw[..prefix.len()].eq_ignore_ascii_case(&prefix) {
             return Some(dir_norm.join(&norm_raw[prefix.len()..]));
         }
@@ -460,7 +481,11 @@ fn looks_like_relative_path(cmd: &str) -> bool {
 
 fn clean_join(base: &Path, raw: &str) -> PathBuf {
     let candidate = Path::new(raw);
-    let joined = if candidate.is_absolute() { candidate.to_path_buf() } else { base.join(candidate) };
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        base.join(candidate)
+    };
     let mut cleaned = PathBuf::new();
     for comp in joined.components() {
         match comp {
@@ -503,7 +528,8 @@ mod tests {
     fn build_archive(dest: &Path, entries: &[(&str, &[u8])]) {
         let file = std::fs::File::create(dest).unwrap();
         let mut writer = zip::ZipWriter::new(file);
-        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
         for (name, data) in entries {
             writer.start_file(*name, opts).unwrap();
             writer.write_all(data).unwrap();
@@ -540,7 +566,9 @@ download-dir = "downloads"
         assert_eq!(installed.manifest.id, "local.mi-gestor");
         assert!(Path::new(&installed.manifest.runner.command).is_absolute());
         assert!(Path::new(installed.manifest.runner.workdir.as_deref().unwrap()).is_absolute());
-        assert!(Path::new(installed.manifest.runner.download_dir.as_deref().unwrap()).is_absolute());
+        assert!(
+            Path::new(installed.manifest.runner.download_dir.as_deref().unwrap()).is_absolute()
+        );
 
         assert_eq!(store.list().len(), 1);
         store.remove("local.mi-gestor").unwrap();
@@ -581,18 +609,27 @@ download-dir = "downloads"
         let installed = store.install_from_path(&archive_v1, &current).unwrap();
         assert_eq!(installed.manifest.version, "0.1.0".parse().unwrap());
         assert!(installed.dir.join("bin").join("plugin.exe").is_file());
-        assert_eq!(PathBuf::from(&installed.manifest.runner.command), installed.dir.join("bin").join("plugin.exe"));
+        assert_eq!(
+            PathBuf::from(&installed.manifest.runner.command),
+            installed.dir.join("bin").join("plugin.exe")
+        );
 
         // El usuario personaliza config.toml y tiene una descarga y un adaptador custom.
         std::fs::write(installed.dir.join("config.toml"), b"user-custom-config").unwrap();
         std::fs::create_dir_all(installed.dir.join("downloads")).unwrap();
         std::fs::write(installed.dir.join("downloads").join("rom.nes"), b"rom").unwrap();
         std::fs::create_dir_all(installed.dir.join("custom_sources")).unwrap();
-        std::fs::write(installed.dir.join("custom_sources").join("mi_fuente.py"), b"# custom").unwrap();
+        std::fs::write(
+            installed.dir.join("custom_sources").join("mi_fuente.py"),
+            b"# custom",
+        )
+        .unwrap();
 
         // Actualización a v0.2.0 dentro de una carpeta raíz en el ZIP.
         let archive_v2 = work.join("mi-plugin-0.2.0.zip");
-        let manifest_v2 = std::str::from_utf8(manifest_v1).unwrap().replace("0.1.0", "0.2.0");
+        let manifest_v2 = std::str::from_utf8(manifest_v1)
+            .unwrap()
+            .replace("0.1.0", "0.2.0");
         build_archive(
             &archive_v2,
             &[
@@ -604,10 +641,22 @@ download-dir = "downloads"
 
         let upgraded = store.install_from_path(&archive_v2, &current).unwrap();
         assert_eq!(upgraded.manifest.version, "0.2.0".parse().unwrap());
-        assert_eq!(std::fs::read(upgraded.dir.join("bin").join("plugin.exe")).unwrap(), b"fake-exe-v2");
-        assert_eq!(std::fs::read(upgraded.dir.join("config.toml")).unwrap(), b"user-custom-config");
+        assert_eq!(
+            std::fs::read(upgraded.dir.join("bin").join("plugin.exe")).unwrap(),
+            b"fake-exe-v2"
+        );
+        assert_eq!(
+            std::fs::read(upgraded.dir.join("config.toml")).unwrap(),
+            b"user-custom-config"
+        );
         assert!(upgraded.dir.join("downloads").join("rom.nes").is_file());
-        assert!(upgraded.dir.join("custom_sources").join("mi_fuente.py").is_file());
+        assert!(
+            upgraded
+                .dir
+                .join("custom_sources")
+                .join("mi_fuente.py")
+                .is_file()
+        );
 
         std::fs::remove_dir_all(&store_root).ok();
         std::fs::remove_dir_all(&work).ok();
@@ -623,14 +672,32 @@ download-dir = "downloads"
         assert_eq!(disc.items.len(), 1);
         assert_eq!(disc.items[0].system.as_deref(), Some("nes"));
 
-        let p = parse_stream_event(r#"{"event":"progress","downloaded":1024,"total":2048}"#).unwrap();
-        assert_eq!(p, LocalStreamEvent::Progress { downloaded: 1024, total: Some(2048), message: None });
+        let p =
+            parse_stream_event(r#"{"event":"progress","downloaded":1024,"total":2048}"#).unwrap();
+        assert_eq!(
+            p,
+            LocalStreamEvent::Progress {
+                downloaded: 1024,
+                total: Some(2048),
+                message: None
+            }
+        );
 
         let d = parse_stream_event(r#"{"event":"done","path":"C:/roms/a.nes"}"#).unwrap();
-        assert_eq!(d, LocalStreamEvent::Done { path: "C:/roms/a.nes".into() });
+        assert_eq!(
+            d,
+            LocalStreamEvent::Done {
+                path: "C:/roms/a.nes".into()
+            }
+        );
 
         let e = parse_stream_event(r#"{"event":"error","message":"404"}"#).unwrap();
-        assert_eq!(e, LocalStreamEvent::Error { message: "404".into() });
+        assert_eq!(
+            e,
+            LocalStreamEvent::Error {
+                message: "404".into()
+            }
+        );
     }
 
     #[test]
@@ -666,7 +733,10 @@ download-dir = "downloads"
         let installed = store.install_from_path(&legacy_archive, &current).unwrap();
         assert_eq!(installed.manifest.id, "local.legacy");
         let saved = std::fs::read_to_string(installed.dir.join(LOCAL_MANIFEST_FILE)).unwrap();
-        assert!(saved.contains("min-titanyx"), "al instalar normaliza el manifiesto: {saved}");
+        assert!(
+            saved.contains("min-titanyx"),
+            "al instalar normaliza el manifiesto: {saved}"
+        );
 
         // También debe listar una instalación migrada cuyo local-plugin.toml aún use
         // `min-auralix` y rutas antiguas que ya no existen.
@@ -689,9 +759,19 @@ download-dir = 'C:\NoExiste\Auralix\Auralix\data\local-plugins\local.migrated\do
         )
         .unwrap();
 
-        let migrated = store.get("local.migrated").expect("debe cargar plugin migrado con min-auralix");
-        assert_eq!(PathBuf::from(&migrated.manifest.runner.command), normalize_existing(&migrated_dir).join("bin").join("plugin.exe"));
-        assert_eq!(PathBuf::from(migrated.manifest.runner.workdir.as_deref().unwrap()), normalize_existing(&migrated_dir));
+        let migrated = store
+            .get("local.migrated")
+            .expect("debe cargar plugin migrado con min-auralix");
+        assert_eq!(
+            PathBuf::from(&migrated.manifest.runner.command),
+            normalize_existing(&migrated_dir)
+                .join("bin")
+                .join("plugin.exe")
+        );
+        assert_eq!(
+            PathBuf::from(migrated.manifest.runner.workdir.as_deref().unwrap()),
+            normalize_existing(&migrated_dir)
+        );
         assert_eq!(
             PathBuf::from(migrated.manifest.runner.download_dir.as_deref().unwrap()),
             normalize_existing(&migrated_dir).join("downloads")

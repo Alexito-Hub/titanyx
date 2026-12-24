@@ -11,7 +11,17 @@ pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Licencias que permiten redistribuir (prefijos SPDX).
 pub const ALLOWED_SPDX: &[&str] = &[
-    "CC0-1.0", "CC-BY-", "CC-BY-SA-", "MIT", "Apache-2.0", "BSD-", "GPL-", "LGPL-", "MPL-2.0", "Zlib", "Unlicense",
+    "CC0-1.0",
+    "CC-BY-",
+    "CC-BY-SA-",
+    "MIT",
+    "Apache-2.0",
+    "BSD-",
+    "GPL-",
+    "LGPL-",
+    "MPL-2.0",
+    "Zlib",
+    "Unlicense",
 ];
 
 /// Sistemas que admiten juegos de catálogo y sus extensiones de ROM.
@@ -27,7 +37,9 @@ const CATALOG_SYSTEMS: &[(&str, &[&str])] = &[
     ("wii", &["rvz", "wbfs", "iso", "wad"]),
 ];
 
-const THEME_SYSTEMS: &[&str] = &["arcade", "nes", "snes", "gba", "ps1", "ps2", "gamecube", "wii", "ps3", "ps4"];
+const THEME_SYSTEMS: &[&str] = &[
+    "arcade", "nes", "snes", "gba", "ps1", "ps2", "gamecube", "wii", "ps3", "ps4",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Issue {
@@ -55,21 +67,45 @@ impl fmt::Display for Issue {
             Issue::Syntax(e) => write!(f, "sintaxis: {e}"),
             Issue::BadId(id) => write!(f, "id «{id}» no válido: usa solo a-z, 0-9, '.' y '-'"),
             Issue::EmptyName => write!(f, "falta el nombre"),
-            Issue::KindCount => write!(f, "debe haber exactamente una sección: theme, homebrew-catalog o metadata-source"),
+            Issue::KindCount => write!(
+                f,
+                "debe haber exactamente una sección: theme, homebrew-catalog o metadata-source"
+            ),
             Issue::NoAllowedHosts => write!(f, "el catálogo no declara allowed-hosts"),
             Issue::NoGames => write!(f, "el catálogo no tiene juegos"),
-            Issue::NotHttps { game, url } => write!(f, "«{game}»: la descarga debe ser HTTPS ({url})"),
-            Issue::HostNotAllowed { game, host } => write!(f, "«{game}»: el host {host} no está en allowed-hosts"),
-            Issue::BadSha256 { game } => write!(f, "«{game}»: sha256 debe tener 64 caracteres hexadecimales"),
-            Issue::TooLarge { game, size } => write!(f, "«{game}»: {size} bytes supera el máximo permitido"),
-            Issue::UnknownSystem { game, system } => write!(f, "«{game}»: sistema «{system}» no admitido en catálogos"),
-            Issue::WrongExtension { game, system } => write!(f, "«{game}»: la descarga no es una ROM de {system}"),
-            Issue::LicenseNotAllowed { game, license } => {
-                write!(f, "«{game}»: la licencia «{license}» no permite redistribuir (usa SPDX libre o author-permission)")
+            Issue::NotHttps { game, url } => {
+                write!(f, "«{game}»: la descarga debe ser HTTPS ({url})")
             }
-            Issue::PermissionNotHttps { game } => write!(f, "«{game}»: author-permission debe ser una URL HTTPS"),
-            Issue::HomepageNotHttps { game } => write!(f, "«{game}»: homepage debe ser una URL HTTPS"),
-            Issue::BadColor { field, value } => write!(f, "tema: {field} = «{value}» no es un color #RRGGBB"),
+            Issue::HostNotAllowed { game, host } => {
+                write!(f, "«{game}»: el host {host} no está en allowed-hosts")
+            }
+            Issue::BadSha256 { game } => {
+                write!(f, "«{game}»: sha256 debe tener 64 caracteres hexadecimales")
+            }
+            Issue::TooLarge { game, size } => {
+                write!(f, "«{game}»: {size} bytes supera el máximo permitido")
+            }
+            Issue::UnknownSystem { game, system } => {
+                write!(f, "«{game}»: sistema «{system}» no admitido en catálogos")
+            }
+            Issue::WrongExtension { game, system } => {
+                write!(f, "«{game}»: la descarga no es una ROM de {system}")
+            }
+            Issue::LicenseNotAllowed { game, license } => {
+                write!(
+                    f,
+                    "«{game}»: la licencia «{license}» no permite redistribuir (usa SPDX libre o author-permission)"
+                )
+            }
+            Issue::PermissionNotHttps { game } => {
+                write!(f, "«{game}»: author-permission debe ser una URL HTTPS")
+            }
+            Issue::HomepageNotHttps { game } => {
+                write!(f, "«{game}»: homepage debe ser una URL HTTPS")
+            }
+            Issue::BadColor { field, value } => {
+                write!(f, "tema: {field} = «{value}» no es un color #RRGGBB")
+            }
         }
     }
 }
@@ -94,9 +130,14 @@ pub fn validate(manifest: &Manifest) -> Vec<Issue> {
 
 fn validate_theme(theme: &ThemeSpec, issues: &mut Vec<Issue>) {
     let mut check = |field: &str, value: &str| {
-        let ok = value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit());
+        let ok = value.len() == 7
+            && value.starts_with('#')
+            && value[1..].chars().all(|c| c.is_ascii_hexdigit());
         if !ok {
-            issues.push(Issue::BadColor { field: field.to_owned(), value: value.to_owned() });
+            issues.push(Issue::BadColor {
+                field: field.to_owned(),
+                value: value.to_owned(),
+            });
         }
     };
     for (field, value) in [
@@ -130,20 +171,39 @@ fn validate_catalog(catalog: &CatalogSpec, issues: &mut Vec<Issue>) {
         match url::Url::parse(&game.download.url) {
             Ok(url) if url.scheme() == "https" => {
                 let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-                if !catalog.allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(&host)) {
-                    issues.push(Issue::HostNotAllowed { game: name.clone(), host });
+                if !catalog
+                    .allowed_hosts
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case(&host))
+                {
+                    issues.push(Issue::HostNotAllowed {
+                        game: name.clone(),
+                        host,
+                    });
                 }
                 let path = url.path().to_ascii_lowercase();
-                let extension = path.rsplit_once('.').map(|(_, e)| e.to_owned()).unwrap_or_default();
+                let extension = path
+                    .rsplit_once('.')
+                    .map(|(_, e)| e.to_owned())
+                    .unwrap_or_default();
                 match CATALOG_SYSTEMS.iter().find(|(id, _)| *id == game.system) {
-                    None => issues.push(Issue::UnknownSystem { game: name.clone(), system: game.system.clone() }),
+                    None => issues.push(Issue::UnknownSystem {
+                        game: name.clone(),
+                        system: game.system.clone(),
+                    }),
                     Some((_, extensions)) if !extensions.contains(&extension.as_str()) => {
-                        issues.push(Issue::WrongExtension { game: name.clone(), system: game.system.clone() });
+                        issues.push(Issue::WrongExtension {
+                            game: name.clone(),
+                            system: game.system.clone(),
+                        });
                     }
                     Some(_) => {}
                 }
             }
-            _ => issues.push(Issue::NotHttps { game: name.clone(), url: game.download.url.clone() }),
+            _ => issues.push(Issue::NotHttps {
+                game: name.clone(),
+                url: game.download.url.clone(),
+            }),
         }
         if !is_https(&game.homepage) {
             issues.push(Issue::HomepageNotHttps { game: name.clone() });
@@ -153,13 +213,25 @@ fn validate_catalog(catalog: &CatalogSpec, issues: &mut Vec<Issue>) {
             issues.push(Issue::BadSha256 { game: name.clone() });
         }
         if game.download.size == 0 || game.download.size > MAX_DOWNLOAD_BYTES {
-            issues.push(Issue::TooLarge { game: name.clone(), size: game.download.size });
+            issues.push(Issue::TooLarge {
+                game: name.clone(),
+                size: game.download.size,
+            });
         }
         match &game.license {
-            License::Spdx(id) if !ALLOWED_SPDX.iter().any(|allowed| id == allowed || (allowed.ends_with('-') && id.starts_with(allowed))) => {
-                issues.push(Issue::LicenseNotAllowed { game: name.clone(), license: id.clone() });
+            License::Spdx(id)
+                if !ALLOWED_SPDX.iter().any(|allowed| {
+                    id == allowed || (allowed.ends_with('-') && id.starts_with(allowed))
+                }) =>
+            {
+                issues.push(Issue::LicenseNotAllowed {
+                    game: name.clone(),
+                    license: id.clone(),
+                });
             }
-            License::AuthorPermission(url) if !is_https(url) => issues.push(Issue::PermissionNotHttps { game: name.clone() }),
+            License::AuthorPermission(url) if !is_https(url) => {
+                issues.push(Issue::PermissionNotHttps { game: name.clone() })
+            }
             _ => {}
         }
     }
@@ -173,7 +245,9 @@ pub fn is_valid_id(id: &str) -> bool {
     edges_ok
         && id.len() <= 64
         && !id.contains("..")
-        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
 }
 
 fn is_https(text: &str) -> bool {
@@ -232,7 +306,12 @@ download = {{ url = "https://github.com/ejemplo/aventura/releases/download/v1/av
 download = { url = "http://roms-gratis.example/juego.exe", sha256 = "x", size = 1 }"#,
         );
         let issues = issues_of(&text);
-        assert!(issues.iter().any(|i| matches!(i, Issue::LicenseNotAllowed { .. })), "{issues:?}");
+        assert!(
+            issues
+                .iter()
+                .any(|i| matches!(i, Issue::LicenseNotAllowed { .. })),
+            "{issues:?}"
+        );
         assert!(issues.iter().any(|i| matches!(i, Issue::NotHttps { .. })));
         assert!(issues.iter().any(|i| matches!(i, Issue::BadSha256 { .. })));
 
@@ -241,8 +320,14 @@ download = { url = "http://roms-gratis.example/juego.exe", sha256 = "x", size = 
 download = {{ url = "https://otro-host.example/juego.exe", sha256 = "{SHA}", size = 10 }}"#
         ));
         let issues = issues_of(&text);
-        assert!(issues.contains(&Issue::HostNotAllowed { game: "Aventura Libre".into(), host: "otro-host.example".into() }));
-        assert!(issues.contains(&Issue::WrongExtension { game: "Aventura Libre".into(), system: "nes".into() }));
+        assert!(issues.contains(&Issue::HostNotAllowed {
+            game: "Aventura Libre".into(),
+            host: "otro-host.example".into()
+        }));
+        assert!(issues.contains(&Issue::WrongExtension {
+            game: "Aventura Libre".into(),
+            system: "nes".into()
+        }));
     }
 
     #[test]
@@ -251,7 +336,9 @@ download = {{ url = "https://otro-host.example/juego.exe", sha256 = "{SHA}", siz
             r#"license = {{ author-permission = "http://ejemplo.example/permiso" }}
 download = {{ url = "https://github.com/e/a.nes", sha256 = "{SHA}", size = 10 }}"#
         ));
-        assert!(issues_of(&text).contains(&Issue::PermissionNotHttps { game: "Aventura Libre".into() }));
+        assert!(issues_of(&text).contains(&Issue::PermissionNotHttps {
+            game: "Aventura Libre".into()
+        }));
     }
 
     #[test]
@@ -270,7 +357,13 @@ muted = "rojo"
 [theme.tiles]
 snes = ["#8B7CF6", "#4534B8"]
 "##;
-        assert_eq!(issues_of(theme), [Issue::BadColor { field: "muted".into(), value: "rojo".into() }]);
+        assert_eq!(
+            issues_of(theme),
+            [Issue::BadColor {
+                field: "muted".into(),
+                value: "rojo".into()
+            }]
+        );
 
         let none = "id = \"a\"\nname = \"A\"\nversion = \"1.0.0\"\nmin-titanyx = \"0.1\"\n";
         assert_eq!(issues_of(none), [Issue::KindCount]);

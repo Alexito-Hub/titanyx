@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Compila Titanyx en modo release y genera únicamente el instalador Windows
     `dist\Titanyx-Setup-<version>.exe` junto a `dist\SHA256SUMS.txt`.
@@ -18,7 +18,7 @@ try {
     if ($CargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
         $Version = $Matches[1]
     } else {
-        $Version = "0.1.0"
+        throw "Falta la versión del workspace en Cargo.toml"
     }
 
     $SdlDll = Join-Path $Root "vendor\SDL3\lib\x64\SDL3.dll"
@@ -28,7 +28,7 @@ try {
     }
 
     Write-Host "[1/3] Compilando Titanyx $Version (release, LTO)..."
-    cargo build --release
+    cargo build --release --locked
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release fallo con codigo $LASTEXITCODE" }
 
     $ReleaseDir = Join-Path $Root "target\release"

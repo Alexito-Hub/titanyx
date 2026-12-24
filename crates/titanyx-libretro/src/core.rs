@@ -62,13 +62,14 @@ struct Api {
     serialize_size: unsafe extern "C" fn() -> usize,
     serialize: unsafe extern "C" fn(*mut c_void, usize) -> bool,
     unserialize: unsafe extern "C" fn(*const c_void, usize) -> bool,
+    set_controller_port_device: unsafe extern "C" fn(c_uint, c_uint),
     get_memory_data: Option<unsafe extern "C" fn(c_uint) -> *mut c_void>,
     get_memory_size: Option<unsafe extern "C" fn(c_uint) -> usize>,
 }
 
 /// Datos que deben sobrevivir mientras el juego esté cargado.
 struct LoadedGame {
-    _path: CString,
+    _path: Option<CString>,
     _rom: Option<Mmap>,
 }
 
@@ -84,7 +85,9 @@ pub struct Core {
 
 impl std::fmt::Debug for Core {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Core").field("info", &self.info).finish_non_exhaustive()
+        f.debug_struct("Core")
+            .field("info", &self.info)
+            .finish_non_exhaustive()
     }
 }
 
@@ -96,7 +99,11 @@ macro_rules! sym {
 }
 
 impl Core {
-    pub fn load(path: &Path, frontend: Box<dyn Frontend>, dirs: &CoreDirs) -> Result<Self, CoreError> {
+    pub fn load(
+        path: &Path,
+        frontend: Box<dyn Frontend>,
+        dirs: &CoreDirs,
+    ) -> Result<Self, CoreError> {
         Self::load_with_options(path, frontend, dirs, &[])
     }
 
@@ -146,18 +153,25 @@ impl Core {
                 save_dir: path_to_cstring(&dirs.saves)?,
                 variables,
                 variables_dirty: false,
+                hw: None,
             },
             audio: Vec::with_capacity(8192),
         });
 
-        let set_env: unsafe extern "C" fn(ffi::retro_environment_t) = sym!(lib, "retro_set_environment");
-        let set_video: unsafe extern "C" fn(ffi::retro_video_refresh_t) = sym!(lib, "retro_set_video_refresh");
-        let set_sample: unsafe extern "C" fn(ffi::retro_audio_sample_t) = sym!(lib, "retro_set_audio_sample");
+        let set_env: unsafe extern "C" fn(ffi::retro_environment_t) =
+            sym!(lib, "retro_set_environment");
+        let set_video: unsafe extern "C" fn(ffi::retro_video_refresh_t) =
+            sym!(lib, "retro_set_video_refresh");
+        let set_sample: unsafe extern "C" fn(ffi::retro_audio_sample_t) =
+            sym!(lib, "retro_set_audio_sample");
         let set_batch: unsafe extern "C" fn(ffi::retro_audio_sample_batch_t) =
             sym!(lib, "retro_set_audio_sample_batch");
-        let set_poll: unsafe extern "C" fn(ffi::retro_input_poll_t) = sym!(lib, "retro_set_input_poll");
-        let set_state: unsafe extern "C" fn(ffi::retro_input_state_t) = sym!(lib, "retro_set_input_state");
-        let get_system_info: unsafe extern "C" fn(*mut retro_system_info) = sym!(lib, "retro_get_system_info");
+        let set_poll: unsafe extern "C" fn(ffi::retro_input_poll_t) =
+            sym!(lib, "retro_set_input_poll");
+        let set_state: unsafe extern "C" fn(ffi::retro_input_state_t) =
+            sym!(lib, "retro_set_input_state");
+        let get_system_info: unsafe extern "C" fn(*mut retro_system_info) =
+            sym!(lib, "retro_get_system_info");
 
         let api = Api {
             init: sym!(lib, "retro_init"),
@@ -170,6 +184,7 @@ impl Core {
             serialize_size: sym!(lib, "retro_serialize_size"),
             serialize: sym!(lib, "retro_serialize"),
             unserialize: sym!(lib, "retro_unserialize"),
+            set_controller_port_device: sym!(lib, "retro_set_controller_port_device"),
             get_memory_data: unsafe { lib.get(b"retro_get_memory_data\0").ok().map(|s| *s) },
             get_memory_size: unsafe { lib.get(b"retro_get_memory_size\0").ok().map(|s| *s) },
         };
@@ -231,7 +246,9 @@ impl Core {
 
         let game_info = retro_game_info {
             path: path.as_ptr(),
-            data: mmap.as_ref().map_or(std::ptr::null(), |m| m.as_ptr().cast()),
+            data: mmap
+                .as_ref()
+                .map_or(std::ptr::null(), |m| m.as_ptr().cast()),
             size: mmap.as_ref().map_or(0, |m| m.len()),
             meta: std::ptr::null(),
         };
@@ -240,9 +257,39 @@ impl Core {
         if !unsafe { (self.api.load_game)(&game_info) } {
             return Err(CoreError::GameRejected);
         }
-        unsafe { (self.api.get_system_av_info)(&mut self.av_info) };
-        self.game = Some(LoadedGame { _path: path, _rom: mmap });
+        self.game_loaded(LoadedGame {
+            _path: Some(path),
+            _rom: mmap,
+        });
         Ok(())
+    }
+
+    /// Arranca la consola sin juego (solo algunos núcleos: PS2 abre su menú).
+    pub fn start_without_game(&mut self) -> Result<(), CoreError> {
+        // SAFETY: libretro admite un puntero nulo si el núcleo declara `SUPPORT_NO_GAME`.
+        if !unsafe { (self.api.load_game)(std::ptr::null()) } {
+            return Err(CoreError::GameRejected);
+        }
+        self.game_loaded(LoadedGame {
+            _path: None,
+            _rom: None,
+        });
+        Ok(())
+    }
+
+    fn game_loaded(&mut self, game: LoadedGame) {
+        // SAFETY: el núcleo acaba de aceptar el juego.
+        unsafe { (self.api.get_system_av_info)(&mut self.av_info) };
+        self.game = Some(game);
+        let geometry = self.av_info.geometry;
+        let hw = callbacks::with_session(None, |s| {
+            s.env.hw.inspect(|_| s.frontend.hw_prepare(&geometry))
+        });
+        // Fuera de la sesión: el núcleo llama a otros callbacks desde aquí.
+        if let Some(reset) = hw.and_then(|hw| hw.reset) {
+            // SAFETY: el contexto está activo en este hilo desde `hw_render`.
+            unsafe { reset() };
+        }
     }
 
     /// Emula un frame. Vídeo, audio e input llegan al `Frontend`.
@@ -250,6 +297,12 @@ impl Core {
         // SAFETY: el núcleo está inicializado y en el hilo que lo cargó.
         unsafe { (self.api.run)() };
         callbacks::flush_audio();
+    }
+
+    /// Conecta un tipo de mando a un puerto. Debe llamarse con el juego cargado.
+    pub fn set_port_device(&mut self, port: u32, device: u32) {
+        // SAFETY: función obligatoria de la API; el núcleo ignora los valores que no conoce.
+        unsafe { (self.api.set_controller_port_device)(port, device) };
     }
 
     pub fn reset(&mut self) {
@@ -297,7 +350,8 @@ impl Core {
         if self.game.is_none() || data.is_empty() {
             return false;
         }
-        let (Some(get_data), Some(get_size)) = (self.api.get_memory_data, self.api.get_memory_size) else {
+        let (Some(get_data), Some(get_size)) = (self.api.get_memory_data, self.api.get_memory_size)
+        else {
             return false;
         };
         let size = unsafe { get_size(id) };
@@ -331,8 +385,16 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
-        // SAFETY: orden de cierre de libretro: unload_game → deinit.
+        let hw = callbacks::with_session(None, |s| s.env.hw.take());
+        // SAFETY: orden de cierre de libretro: context_destroy → unload_game →
+        // deinit. El contexto GPU sigue vivo: lo tiene el frontend, que se
+        // suelta en `uninstall`.
         unsafe {
+            if self.game.is_some()
+                && let Some(destroy) = hw.and_then(|hw| hw.destroy)
+            {
+                destroy();
+            }
             if self.game.take().is_some() {
                 (self.api.unload_game)();
             }
@@ -353,6 +415,8 @@ unsafe fn cstr_lossy(ptr: *const c_char) -> String {
     if ptr.is_null() {
         String::new()
     } else {
-        unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
     }
 }

@@ -55,14 +55,17 @@ impl Store {
 
     /// Plugins instalados y todavía válidos (uno manipulado en disco se ignora).
     pub fn list(&self) -> Vec<InstalledPlugin> {
-        let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
         let mut plugins: Vec<InstalledPlugin> = entries
             .flatten()
             .filter_map(|entry| {
                 let dir = entry.path();
                 let text = std::fs::read_to_string(dir.join("plugin.toml")).ok()?;
                 let manifest = parse_and_validate(&text).ok()?;
-                (entry.file_name().to_string_lossy() == manifest.id).then_some(InstalledPlugin { manifest, dir })
+                (entry.file_name().to_string_lossy() == manifest.id)
+                    .then_some(InstalledPlugin { manifest, dir })
             })
             .collect();
         plugins.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
@@ -73,20 +76,35 @@ impl Store {
         self.list().into_iter().find(|p| p.manifest.id == id)
     }
 
-    pub fn install(&self, entry: &IndexEntry, bytes: &[u8], titanyx: &semver::Version) -> Result<InstalledPlugin, StoreError> {
+    pub fn install(
+        &self,
+        entry: &IndexEntry,
+        bytes: &[u8],
+        titanyx: &semver::Version,
+    ) -> Result<InstalledPlugin, StoreError> {
         if !is_valid_id(&entry.id) {
             return Err(StoreError::BadId);
         }
         if bytes.len() > MAX_MANIFEST_BYTES || bytes.len() as u64 != entry.size {
             return Err(StoreError::TooLarge);
         }
-        let digest: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if !digest.eq_ignore_ascii_case(&entry.sha256) {
             return Err(StoreError::ChecksumMismatch);
         }
-        let text = std::str::from_utf8(bytes).map_err(|_| StoreError::Invalid("no es UTF-8".into()))?;
+        let text =
+            std::str::from_utf8(bytes).map_err(|_| StoreError::Invalid("no es UTF-8".into()))?;
         let manifest = parse_and_validate(text).map_err(|ParseOutcome::Invalid(issues)| {
-            StoreError::Invalid(issues.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))
+            StoreError::Invalid(
+                issues
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            )
         })?;
         if manifest.id != entry.id || manifest.version != entry.version {
             return Err(StoreError::Mismatch {
@@ -95,7 +113,10 @@ impl Store {
             });
         }
         if !manifest.min_titanyx.matches(titanyx) {
-            return Err(StoreError::Incompatible { required: manifest.min_titanyx.to_string(), current: titanyx.to_string() });
+            return Err(StoreError::Incompatible {
+                required: manifest.min_titanyx.to_string(),
+                current: titanyx.to_string(),
+            });
         }
 
         let dir = self.root.join(&manifest.id);
@@ -151,13 +172,20 @@ muted = "#8C95A8"
             name: "Tema".into(),
             description: String::new(),
             archive: "https://registry.example/plugins/dev.auralix.tema-1.0.0.toml".into(),
-            sha256: Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect(),
+            sha256: Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
             size: bytes.len() as u64,
         }
     }
 
     fn store() -> (Store, PathBuf) {
-        let root = std::env::temp_dir().join(format!("titanyx-store-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let root = std::env::temp_dir().join(format!(
+            "titanyx-store-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         (Store::new(&root), root)
     }
@@ -166,7 +194,9 @@ muted = "#8C95A8"
     fn installs_lists_and_removes() {
         let (store, root) = store();
         let current: semver::Version = "0.1.0".parse().unwrap();
-        let installed = store.install(&entry_for(THEME.as_bytes()), THEME.as_bytes(), &current).unwrap();
+        let installed = store
+            .install(&entry_for(THEME.as_bytes()), THEME.as_bytes(), &current)
+            .unwrap();
         assert_eq!(installed.manifest.id, "dev.auralix.tema");
         assert_eq!(store.list().len(), 1);
 
@@ -190,15 +220,24 @@ muted = "#8C95A8"
         let tampered = THEME.replace("#2FD3C5", "#FF0000");
         let mut same_size = entry.clone();
         same_size.size = tampered.len() as u64;
-        assert!(matches!(store.install(&same_size, tampered.as_bytes(), &current), Err(StoreError::ChecksumMismatch)));
+        assert!(matches!(
+            store.install(&same_size, tampered.as_bytes(), &current),
+            Err(StoreError::ChecksumMismatch)
+        ));
 
         let other = THEME.replace("dev.auralix.tema", "dev.auralix.otro");
-        assert!(matches!(store.install(&entry_for(other.as_bytes()), other.as_bytes(), &current), Err(StoreError::Mismatch { .. })));
+        assert!(matches!(
+            store.install(&entry_for(other.as_bytes()), other.as_bytes(), &current),
+            Err(StoreError::Mismatch { .. })
+        ));
 
         let future = THEME.replace("min-titanyx = \"0.1\"", "min-titanyx = \"2.0\"");
         let mut entry = entry_for(future.as_bytes());
         entry.id = "dev.auralix.tema".into();
-        assert!(matches!(store.install(&entry, future.as_bytes(), &current), Err(StoreError::Incompatible { .. })));
+        assert!(matches!(
+            store.install(&entry, future.as_bytes(), &current),
+            Err(StoreError::Incompatible { .. })
+        ));
 
         assert!(store.list().is_empty(), "nada se escribió");
         std::fs::remove_dir_all(root).ok();

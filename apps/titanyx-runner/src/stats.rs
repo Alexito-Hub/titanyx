@@ -18,8 +18,6 @@ pub struct FrameStats {
     /// Frames en que el núcleo repitió la imagen: si son casi todos durante
     /// mucho rato, el juego está «congelado» aunque la emulación siga.
     duplicates: u32,
-    /// Frames por GPU que este runner no muestra.
-    hardware: u32,
 }
 
 impl FrameStats {
@@ -33,15 +31,25 @@ impl FrameStats {
             audio_ms_min: f64::MAX,
             audio_ms_max: 0.0,
             duplicates: 0,
-            hardware: 0,
         }
     }
 
+    /// El juego cambió de frecuencia: lo medido hasta ahora no es comparable.
+    pub fn set_target(&mut self, target_fps: f64) {
+        self.report();
+        *self = Self::new(target_fps);
+    }
+
     /// `queued_bytes`: bytes pendientes en el stream de SDL (s16 estéreo).
-    pub fn frame_done(&mut self, work: Duration, queued_bytes: i32, sample_rate: f64, duplicates: u32, hardware: u32) {
+    pub fn frame_done(
+        &mut self,
+        work: Duration,
+        queued_bytes: i32,
+        sample_rate: f64,
+        duplicates: u32,
+    ) {
         self.frames += 1;
         self.duplicates += duplicates;
-        self.hardware += hardware;
         self.work_total += work;
         self.work_max = self.work_max.max(work);
         let audio_ms = f64::from(queued_bytes) / (sample_rate * 4.0) * 1000.0;
@@ -67,9 +75,6 @@ impl FrameStats {
             frames_repetidos = self.duplicates,
             "rendimiento"
         );
-        if self.hardware > 0 {
-            tracing::warn!(frames = self.hardware, "el núcleo dibuja por GPU y este runner aún no lo muestra: la imagen no cambia");
-        }
         *self = Self::new(self.target_fps);
     }
 }
