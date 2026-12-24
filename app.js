@@ -38,7 +38,7 @@ async function loadLatestRelease() {
     const published = rel.published_at ? rel.published_at.slice(0, 10) : "";
 
     applyRelease({
-      tag: rel.tag_name || (fallback && fallback.tag) || "v0.2.0",
+      tag: rel.tag_name || fallback?.tag || "Última versión",
       installerName: exe ? exe.name : "Último instalador en GitHub",
       downloadUrl: exe ? exe.browser_download_url : rel.html_url,
       checksumUrl: sums ? sums.browser_download_url : rel.html_url,
