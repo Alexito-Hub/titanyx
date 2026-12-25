@@ -1,14 +1,17 @@
 {
-  "version": "0.3.1",
-  "tag": "v0.3.1",
-  "installerName": "Titanyx-Setup-0.3.1.exe",
-  "downloadUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.3.1/Titanyx-Setup-0.3.1.exe",
-  "checksumUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.3.1/SHA256SUMS.txt",
+  "version": "0.4.0",
+  "tag": "v0.4.0",
+  "installerName": "Titanyx-Setup-0.4.0.exe",
+  "downloadUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.4.0/Titanyx-Setup-0.4.0.exe",
+  "checksumUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.4.0/SHA256SUMS.txt",
   "releasesUrl": "https://github.com/Alexito-Hub/titanyx/releases/latest",
   "notes": [
-    "Importación automática de BIOS propias y módulos de PS4 al instalar.",
-    "Descarga opcional del firmware oficial de PS3 con verificación SHA-256.",
-    "Guarda en la tarjeta de memoria de PS2 antes de actualizar. Los estados antiguos de PCSX2 son incompatibles.",
+    "Diseño nuevo en 3D: un cuarto como inicio, donde cada objeto se ilumina y te dice qué hace; un garaje para elegir consola y una escena para cada juego hecha con su portada.",
+    "Todos los menús, la pausa y los plugins comparten el mismo estilo.",
+    "Pantalla «Todos los juegos» con portadas, buscador y filtro por consola.",
+    "Los juegos de arcade muestran su nombre real y encuentran su portada.",
+    "Corregido: un juego nuevo podía heredar la portada de otro borrado.",
+    "El menú de pausa se maneja también con las flechas y Enter.",
     "La compatibilidad de GameCube, Wii, PS3 y PS4 con juegos reales sigue en pruebas."
   ]
 }
