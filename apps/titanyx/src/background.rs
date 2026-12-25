@@ -8,7 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
-use titanyx_launcher::{System, detect::clean_display_title};
+use titanyx_launcher::System;
+use titanyx_launcher::arcade::{ArcadeDatIndex, game_title};
 use titanyx_library::Catalog;
 use titanyx_scraper::{ScrapeJob, ScrapeOutcome, ScraperConfig};
 
@@ -40,6 +41,7 @@ impl Handle {
 pub fn spawn(
     catalog_path: PathBuf,
     media_dir: PathBuf,
+    system_dir: PathBuf,
     ctx: egui::Context,
 ) -> anyhow::Result<Handle> {
     let paused = Arc::new(AtomicBool::new(false));
@@ -53,7 +55,14 @@ pub fn spawn(
                 .enable_all()
                 .build()
                 .expect("runtime tokio");
-            runtime.block_on(run(catalog_path, media_dir, worker_paused, updates_tx, ctx));
+            runtime.block_on(run(
+                catalog_path,
+                media_dir,
+                system_dir,
+                worker_paused,
+                updates_tx,
+                ctx,
+            ));
         })?;
 
     Ok(Handle { paused, updates })
@@ -62,6 +71,7 @@ pub fn spawn(
 async fn run(
     catalog_path: PathBuf,
     media_dir: PathBuf,
+    system_dir: PathBuf,
     paused: Arc<AtomicBool>,
     updates: Sender<()>,
     ctx: egui::Context,
@@ -91,8 +101,14 @@ async fn run(
             continue;
         }
         let pending = batch.len();
+        // Los nombres de arcade solo se cargan si hay alguno que buscar.
+        let dats = batch
+            .iter()
+            .any(|g| g.system == System::Arcade.id())
+            .then(|| ArcadeDatIndex::load_or_build(&system_dir))
+            .flatten();
         for game in batch {
-            let clean_title = clean_display_title(&game.title, &game.system);
+            let clean_title = game_title(&game.title, &game.system, dats.as_ref());
             let job = ScrapeJob {
                 game_id: game.id,
                 system_db_name: System::from_id(&game.system)

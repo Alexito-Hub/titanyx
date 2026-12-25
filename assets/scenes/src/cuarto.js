@@ -1,6 +1,6 @@
 import {T,setScene,mat,box,cyl,sph,poly,tube,grp,tex,area,glow,sky,render,R,mesh,letrero,plano,rnd,reseed} from './motor.js'; import {MAQ,mando} from './maquinas.js';
 const rr=(a,b)=>a+(b-a)*rnd();
-export default async function({fmt='pc',q=1,n=64}){const sc=new T.Scene();setScene(sc);reseed(4);sc.background=new T.Color('#0A0714');
+export default async function({fmt='pc',q=1,n=64,ids=false}){const sc=new T.Scene();setScene(sc);reseed(4);sc.background=new T.Color('#0A0714');
   const pis=tex(1024,1024,(c,w,h)=>{for(let i=0;i<10;i++){let y=-rnd()*400;while(y<h){const l=rr(260,460);c.fillStyle=`hsl(${rr(18,26)} ${rr(38,48)}% ${rr(20,29)}%)`;c.fillRect(i*w/10,y,w/10,l);for(let k=0;k<14;k++){c.fillStyle='rgba(20,8,4,.12)';c.fillRect(i*w/10+rnd()*w/10,y,2,l)}c.fillStyle='#140A08';c.fillRect(i*w/10,y,w/10,3);c.fillRect(i*w/10,y,3,l);y+=l}}});
   // suelo y dos paredes (corte de casa de muñecas)
   box([0,0,-.15],[8,8,.3],mat('losa','#241A38',.6),.04);const p=plano(7.7,7.7,mat('piso','#fff',.38,{map:pis,coat:.25}),[0,0,.004],[-90,0,0]);p.receiveShadow=true;
@@ -32,6 +32,11 @@ export default async function({fmt='pc',q=1,n=64}){const sc=new T.Scene();setSce
   cyl([-3.3,-.45,.36],.32,.7,md,.03);cyl([-3.3,-.45,.86],.03,.4,dk,0);cyl([-3.3,-.45,1.2],.30,.36,mat('pant2','#FFD08A',.7,{emit:2.6}),.02,undefined,undefined,.20);point0(sc,[-3.1,-.45,1.15]);
   const ho=mat('plv','#2E9A56',.6,{two:true});cyl([3.25,-3.2,.3],.3,.6,mat('mac','#E8D9C0',.7),.03,undefined,undefined,.36);for(let i=0;i<13;i++){const g=new T.PlaneGeometry(.3,1.35,3,10);g.translate(0,.67,0);const p=g.attributes.position;for(let k=0;k<p.count;k++){const t=p.getY(k)/1.35;p.setX(k,p.getX(k)*Math.sin(Math.PI*Math.min(.97,t+.06)));p.setZ(k,-t*t*.55)}g.computeVertexNormals();mesh(g,ho,[3.25,-3.2,.55],[rr(48,78),0,i*28])}
   sky('#8A78FF',.10,9,[0,0,1]);area([5.5,-6.5,8.5],[0,.4,.8],'#FFD9BC',300,[3,3],{ang:44});area([-7.5,.2,4.6],[.5,-.2,0],'#6E8CFF',260,[1,1],{ang:26});
-  const W=Math.round((fmt==='pc'?1600:900)*q),H=Math.round((fmt==='pc'?1000:1948)*q),c=fmt==='pc'?{cam:[11.35,-16.55,12.806],to:[-1.65,-1.55,1.956],ortho:10.9}:{cam:[13,-15,12.2],to:[0,0,.55],ortho:23.6};
+  // Mapa de objetos: cada uno de un gris (25·n), con lo que lo tapa delante.
+  if(ids){sc.updateMatrixWorld(true);const en=(o,g)=>{for(;o;o=o.parent)if(o===g)return true;return false},B=new T.Box3(),V=new T.Vector3();sc.background=new T.Color(0,0,0);sc.fog=null;
+    sc.traverse(o=>{if(!o.isMesh)return;B.setFromObject(o).getCenter(V);const{x,y,z}=V;let id=0;
+      if(en(o,co))id=6;else if(en(o,ar))id=4;else if(en(o,m))id=7;else if(y>3.2&&Math.abs(x)<.2&&z>1.5&&z<2)id=1;else if(y>3.7&&z>2.7&&z<4&&Math.abs(x)<2.2&&B.max.x-B.min.x<3)id=2;else if(x>2&&y>3&&z<3.8&&B.max.x-B.min.x<2)id=3;else if(Math.hypot(x+3.3,y+.45)<.1)id=5;else if(x<-1.7&&y<-.8&&z<1.2&&B.max.z<1.3&&B.max.x-B.min.x<2.4)id=8;
+      const mt=new T.MeshBasicMaterial({side:2,toneMapped:false,fog:false});mt.color.setRGB(id*25/255,id*25/255,id*25/255);o.material=mt})}
+  const W=Math.round((fmt==='pc'?2000:900)*q),H=Math.round((fmt==='pc'?1000:1948)*q),c=fmt==='pc'?{cam:[11.35,-16.55,12.806],to:[-1.65,-1.55,1.956],ortho:10.9}:{cam:[13,-15,12.2],to:[0,0,.55],ortho:23.6};
   await render({W,H,...c,n,env:{at:[.4,-.6,1.8],hide:[],k:.55}})}
 function point0(sc,p){const l=new T.PointLight('#FFC27A',9,6,2);l.position.set(...p);sc.add(l)}

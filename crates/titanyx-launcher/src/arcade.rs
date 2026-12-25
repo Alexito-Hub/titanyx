@@ -182,6 +182,22 @@ impl ArcadeDatIndex {
     }
 }
 
+/// Nombre de un juego para enseñarlo y para buscar su carátula. Los arcade
+/// llegan con el nombre del `.zip` (`neobombe`): el real sale de las listas.
+pub fn game_title(raw: &str, system: &str, dats: Option<&ArcadeDatIndex>) -> String {
+    let clean = crate::detect::clean_display_title(raw, system);
+    let is_slug = clean.eq_ignore_ascii_case(raw.trim());
+    if system == crate::System::Arcade.id()
+        && is_slug
+        && let Some(real) = dats.and_then(|dats| dats.lookup_title(raw))
+    {
+        // «Neo Bomberman (NGM-093)» o «Título / Otro título»: basta el primero.
+        let first = real.split(" / ").next().unwrap_or(real);
+        return crate::detect::clean_display_title(first, "");
+    }
+    clean
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditStatus {
     Ready,
@@ -683,5 +699,23 @@ mod tests {
         assert_eq!(fixed.status, AuditStatus::Ready);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn arcade_titles_come_from_the_lists() {
+        let xml = r#"<datafile>
+  <game name="neobombe">
+    <description>Neo Bomberman (NGM-093) / Bomber Man</description>
+    <rom name="a.p1" size="1" crc="00000001"/>
+  </game>
+</datafile>"#;
+        let dats = ArcadeDatIndex::build_from_raw(Some(xml), None, None);
+        assert_eq!(
+            game_title("neobombe", "arcade", Some(&dats)),
+            "Neo Bomberman"
+        );
+        assert_eq!(game_title("mslug", "arcade", Some(&dats)), "Metal Slug");
+        assert_eq!(game_title("raro", "arcade", Some(&dats)), "raro");
+        assert_eq!(game_title("neobombe", "snes", Some(&dats)), "neobombe");
     }
 }

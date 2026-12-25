@@ -17,7 +17,6 @@ use titanyx_plugins::ThemeSpec;
 #[derive(Debug, Clone)]
 struct Colors {
     bg: Color32,
-    bg_top: Color32,
     surface: Color32,
     surface_hi: Color32,
     line: Color32,
@@ -31,11 +30,12 @@ struct Colors {
 impl Colors {
     fn builtin() -> Self {
         Self::derive(
-            Color32::from_rgb(0x0E, 0x10, 0x16),
-            Color32::from_rgb(0x1A, 0x1E, 0x29),
-            Color32::from_rgb(0xEE, 0xF1, 0xF6),
-            Color32::from_rgb(0x8C, 0x95, 0xA8),
-            Color32::from_rgb(0x2F, 0xD3, 0xC5),
+            // Los colores del cuarto: noche morada, crema y luz de lámpara.
+            Color32::from_rgb(0x0A, 0x07, 0x14),
+            Color32::from_rgb(0x17, 0x10, 0x2B),
+            Color32::from_rgb(0xFB, 0xF3, 0xE6),
+            Color32::from_rgb(0xAE, 0xA2, 0xC2),
+            Color32::from_rgb(0xFF, 0xC4, 0x6B),
         )
     }
 
@@ -49,14 +49,13 @@ impl Colors {
     ) -> Self {
         Self {
             bg,
-            bg_top: lerp_color(bg, surface, 0.6),
             surface,
             surface_hi: lerp_color(surface, text, 0.08),
             line: lerp_color(surface, text, 0.12),
             text,
             muted,
             accent,
-            accent_deep: lerp_color(accent, Color32::from_rgb(0x1B, 0x5F, 0xD6), 0.6),
+            accent_deep: lerp_color(accent, Color32::from_rgb(0xE8, 0x6A, 0x2C), 0.35),
             tiles: HashMap::new(),
         }
     }
@@ -74,9 +73,6 @@ fn colors() -> std::sync::RwLockReadGuard<'static, Colors> {
 
 pub fn bg() -> Color32 {
     colors().bg
-}
-pub fn bg_top() -> Color32 {
-    colors().bg_top
 }
 pub fn surface() -> Color32 {
     colors().surface
@@ -99,6 +95,8 @@ pub fn accent() -> Color32 {
 pub fn accent_deep() -> Color32 {
     colors().accent_deep
 }
+/// Esquinas de toda la interfaz: rectas, como un cuadro de diálogo de juego.
+pub const CORNER: u8 = 1;
 pub const DANGER: Color32 = Color32::from_rgb(0xE5, 0x3A, 0x4F);
 pub const WARN: Color32 = Color32::from_rgb(0xF2, 0xB1, 0x3C);
 
@@ -192,14 +190,14 @@ pub fn apply(ctx: &egui::Context) {
     visuals.selection.bg_fill = c.accent.gamma_multiply(0.35);
     visuals.selection.stroke = Stroke::new(1.0, c.accent);
     visuals.hyperlink_color = c.accent;
-    visuals.window_corner_radius = CornerRadius::same(18);
+    visuals.window_corner_radius = CornerRadius::same(CORNER);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, c.text);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, c.text);
     visuals.widgets.inactive.bg_fill = c.surface_hi;
     visuals.widgets.inactive.weak_bg_fill = c.surface_hi;
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(12);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(12);
-    visuals.widgets.active.corner_radius = CornerRadius::same(12);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(CORNER);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(CORNER);
+    visuals.widgets.active.corner_radius = CornerRadius::same(CORNER);
     // El tema lo decide Titanyx (o el plugin), no el modo claro/oscuro de Windows.
     ctx.set_theme(if c.is_light() {
         egui::Theme::Light
@@ -227,6 +225,7 @@ pub fn font(size: f32) -> FontId {
 /// Rectángulo redondeado con degradado vertical (malla en abanico + borde
 /// suavizado), para las tarjetas.
 pub fn gradient_rect(painter: &Painter, rect: Rect, radius: f32, top: Color32, bottom: Color32) {
+    let radius = radius.min(f32::from(CORNER));
     let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
     let color_at = |y: f32| {
         lerp_color(
@@ -291,42 +290,51 @@ fn pulse(time: f64) -> f32 {
 
 /// Halo de la selección: se pinta ANTES que la tarjeta, para quedar detrás.
 pub fn selection_glow(painter: &Painter, rect: Rect, radius: f32, strength: f32, time: f64) {
-    if strength <= 0.01 {
-        return;
+    if strength > 0.01 {
+        let glow = epaint::Shadow {
+            offset: [0, 0],
+            blur: 24,
+            spread: 2,
+            color: accent().gamma_multiply(0.4 * strength * pulse(time)),
+        };
+        painter.add(glow.as_shape(rect, CORNER));
     }
-    let glow = epaint::Shadow {
-        offset: [0, 0],
-        blur: 26,
-        spread: 4,
-        color: accent().gamma_multiply(0.5 * strength * pulse(time)),
-    };
-    painter.add(glow.as_shape(rect.expand(7.0), (radius + 7.0) as u8));
+    let _ = radius;
 }
 
 /// Anillo de selección: doble trazo que "respira". Se pinta DESPUÉS de la tarjeta.
 pub fn selection_ring(painter: &Painter, rect: Rect, radius: f32, strength: f32, time: f64) {
-    if strength <= 0.01 {
-        return;
+    if strength > 0.01 {
+        let color = accent().gamma_multiply(strength * (0.75 + 0.25 * pulse(time)));
+        painter.rect_stroke(
+            rect.expand(4.0),
+            CORNER,
+            Stroke::new(2.0, color),
+            StrokeKind::Middle,
+        );
     }
-    let pulse = pulse(time);
-    let outer = rect.expand(7.0);
-    painter.rect_stroke(
-        outer,
-        (radius + 7.0) as u8,
-        Stroke::new(3.5, text().gamma_multiply(strength)),
-        StrokeKind::Middle,
-    );
-    painter.rect_stroke(
-        outer.expand(3.0),
-        (radius + 10.0) as u8,
-        Stroke::new(1.5, accent().gamma_multiply(strength * pulse)),
-        StrokeKind::Middle,
-    );
+    let _ = radius;
 }
 
-/// Indicador de botón de mando: círculo con la letra (A, B…).
+/// Ancho del indicador de un botón (los nombres largos van en píldora).
+pub fn button_glyph_width(letter: &str) -> f32 {
+    match letter {
+        "D-Pad" => 22.0,
+        _ if letter.len() > 2 => 14.0 + letter.len() as f32 * 7.0,
+        _ => 22.0,
+    }
+}
+
+/// Indicador de botón de mando: la letra (A, B…) o la cruceta dibujada.
 pub fn button_glyph(painter: &Painter, center: Pos2, letter: &str, fill: Color32) {
-    painter.circle_filled(center, 11.0, fill);
+    let rect = Rect::from_center_size(center, Vec2::new(button_glyph_width(letter), 22.0));
+    painter.rect_filled(rect, 11, fill);
+    if letter == "D-Pad" {
+        for size in [Vec2::new(12.0, 4.0), Vec2::new(4.0, 12.0)] {
+            painter.rect_filled(Rect::from_center_size(center, size), 1, bg());
+        }
+        return;
+    }
     painter.text(center, Align2::CENTER_CENTER, letter, font(13.0), bg());
 }
 
@@ -407,6 +415,7 @@ pub fn cover_uv(image: Vec2, target: Vec2) -> Rect {
 // --- Identidad: tipografía, fondo aurora y formas propias ------------------
 
 const DISPLAY: &str = "display";
+const POSTER: &str = "poster";
 
 /// Carga fuentes del sistema si existen (no se redistribuyen con Titanyx):
 /// Segoe UI para el texto y Bahnschrift para títulos. Sin ellas, se usan las
@@ -441,6 +450,22 @@ pub fn install_fonts(ctx: &egui::Context) {
         );
         display.insert(0, "bahnschrift".into());
     }
+    // La misma Bahnschrift, estrecha y gruesa (es una fuente variable).
+    let mut poster = display.clone();
+    if let Some(bytes) = load("bahnschrift.ttf") {
+        let tweak = egui::FontTweak {
+            coords: egui::epaint::text::VariationCoords::new([(b"wght", 700.0), (b"wdth", 75.0)]),
+            ..Default::default()
+        };
+        let data = egui::FontData::from_owned(bytes).tweak(tweak);
+        fonts
+            .font_data
+            .insert(POSTER.into(), std::sync::Arc::new(data));
+        poster.insert(0, POSTER.into());
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(POSTER.into()), poster);
     fonts
         .families
         .insert(egui::FontFamily::Name(DISPLAY.into()), display);
@@ -452,150 +477,128 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Name(DISPLAY.into()))
 }
 
-/// Fondo «aurora»: degradado del tema + tres bandas de luz que ondulan
-/// lentamente, teñidas con `tint`. Barato: tres mallas de ~150 vértices.
-pub fn aurora(painter: &Painter, rect: Rect, tint: Color32, time: f64, strength: f32) {
-    let base = bg();
-    painter.rect_filled(rect, 0, base);
-    let glow = lerp_color(base, tint, 0.22 * strength);
-    gradient_rect(painter, rect, 0.0, glow, base);
+/// Letra de cartel: estrecha y gruesa, para nombres grandes.
+pub fn poster(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(POSTER.into()))
+}
 
-    let t = time as f32;
-    let bands = [
-        (0.30, 0.10, 0.9, 0.55, tint),
-        (0.42, 0.13, 1.3, 0.35, lerp_color(tint, accent(), 0.5)),
-        (
-            0.22,
-            0.08,
-            0.6,
-            0.30,
-            lerp_color(tint, Color32::WHITE, 0.25),
-        ),
-    ];
-    const COLUMNS: usize = 48;
-    for (k, (center, amplitude, speed, alpha, color)) in bands.into_iter().enumerate() {
-        let mut mesh = Mesh::default();
-        let thickness = rect.height() * 0.20;
-        for i in 0..=COLUMNS {
-            let fx = i as f32 / COLUMNS as f32;
-            let x = rect.left() + fx * rect.width();
-            let wave = (fx * 5.0 + t * 0.25 * speed + k as f32 * 1.7).sin() * 0.6
-                + (fx * 11.0 - t * 0.17 * speed + k as f32).sin() * 0.4;
-            let y = rect.top() + rect.height() * (center + amplitude * wave);
-            // Brillo que se desvanece hacia los bordes laterales.
-            let edge = (fx * std::f32::consts::PI).sin().max(0.0).powf(0.8);
-            let core = color.gamma_multiply(alpha * strength * edge * 0.55);
-            mesh.colored_vertex(Pos2::new(x, y - thickness), Color32::TRANSPARENT);
-            mesh.colored_vertex(Pos2::new(x, y), core);
-            mesh.colored_vertex(Pos2::new(x, y + thickness * 0.6), Color32::TRANSPARENT);
-        }
-        for i in 0..COLUMNS as u32 {
-            let (a, b) = (i * 3, (i + 1) * 3);
-            mesh.add_triangle(a, a + 1, b);
-            mesh.add_triangle(b, a + 1, b + 1);
-            mesh.add_triangle(a + 1, a + 2, b + 1);
-            mesh.add_triangle(b + 1, a + 2, b + 2);
-        }
-        painter.add(Shape::mesh(mesh));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// Relleno con el color principal.
+    Primary,
+    Plain,
+    Danger,
+    Disabled,
+}
+
+/// Botón de toda la interfaz: recto y oscuro; al señalarlo (ratón, teclado o
+/// mando) se enciende entero. `active` = opción puesta.
+pub fn flat_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    label: &str,
+    look: Look,
+    active: bool,
+    focused: bool,
+    id: egui::Id,
+) -> egui::Response {
+    let enabled = look != Look::Disabled;
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let lit = enabled && (focused || response.hovered());
+    let t = ui.ctx().animate_bool_with_time(id, lit, 0.10);
+    let painter = ui.painter();
+    let ink = Color32::from_rgb(0x12, 0x0A, 0x1E);
+    let (fill, hot, label_color) = match look {
+        Look::Primary => (accent(), text(), ink),
+        Look::Danger => (DANGER.gamma_multiply(0.30), DANGER, text()),
+        Look::Plain => (surface().gamma_multiply(0.86), text(), text()),
+        Look::Disabled => (Color32::TRANSPARENT, Color32::TRANSPARENT, muted()),
+    };
+    painter.rect_filled(rect, CORNER, lerp_color(fill, hot, t));
+    let edge = match look {
+        Look::Danger => DANGER,
+        _ if active => accent(),
+        _ => lerp_color(line(), text(), t),
+    };
+    painter.rect_stroke(rect, CORNER, Stroke::new(1.0, edge), StrokeKind::Inside);
+    if active {
+        let mark = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 3.0), rect.max);
+        painter.rect_filled(mark, 0, accent());
     }
-    // Viñeta inferior para dar profundidad y legibilidad al pie.
-    let bottom = Rect::from_min_max(
-        Pos2::new(rect.left(), rect.bottom() - rect.height() * 0.35),
-        rect.max,
+    let color = if look == Look::Danger {
+        label_color
+    } else {
+        lerp_color(label_color, ink, if enabled { t } else { 0.0 })
+    };
+    let size = (rect.height() * 0.40).clamp(13.0, 17.0);
+    let label = elide(painter, label, &display(size), rect.width() - 10.0);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        display(size),
+        color,
     );
-    gradient_rect(
-        painter,
-        bottom,
-        0.0,
-        Color32::TRANSPARENT,
-        base.gamma_multiply(0.85),
-    );
+    response
 }
 
-/// Contorno con esquinas cortadas (chaflán): el «marco de escenario».
-pub fn chamfer_path(rect: Rect, cut: f32) -> Vec<Pos2> {
-    vec![
-        Pos2::new(rect.left() + cut, rect.top()),
-        Pos2::new(rect.right() - cut, rect.top()),
-        Pos2::new(rect.right(), rect.top() + cut),
-        Pos2::new(rect.right(), rect.bottom() - cut),
-        Pos2::new(rect.right() - cut, rect.bottom()),
-        Pos2::new(rect.left() + cut, rect.bottom()),
-        Pos2::new(rect.left(), rect.bottom() - cut),
-        Pos2::new(rect.left(), rect.top() + cut),
-    ]
-}
-
-pub fn chamfer_frame(painter: &Painter, rect: Rect, cut: f32, fill: Color32, stroke: Stroke) {
-    painter.add(Shape::convex_polygon(
-        chamfer_path(rect, cut),
-        fill,
-        Stroke::NONE,
-    ));
-    painter.add(Shape::closed_line(chamfer_path(rect, cut), stroke));
-}
-
-/// Botón inclinado (paralelogramo) con degradado y brillo al enfocarlo.
-pub fn slanted_button(
+/// Botón principal inclinado, del color de la luz de la escena.
+pub fn light_button(
     ui: &mut egui::Ui,
     rect: Rect,
     label: &str,
     id: egui::Id,
+    light: Color32,
     focused: bool,
     enabled: bool,
 ) -> egui::Response {
-    let response = ui.interact(
-        rect,
-        id,
-        if enabled {
-            egui::Sense::click()
-        } else {
-            egui::Sense::hover()
-        },
-    );
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let hot = ui
         .ctx()
         .animate_bool_with_time(id, enabled && (focused || response.hovered()), 0.15);
     let painter = ui.painter();
-    let skew = rect.height() * 0.32;
-    let points = vec![
-        Pos2::new(rect.left() + skew, rect.top()),
-        rect.right_top(),
-        Pos2::new(rect.right() - skew, rect.bottom()),
-        rect.left_bottom(),
-    ];
-    if hot > 0.01 {
-        let glow = epaint::Shadow {
-            offset: [0, 6],
-            blur: 26,
-            spread: 0,
-            color: accent().gamma_multiply(0.45 * hot),
-        };
-        painter.add(glow.as_shape(rect.shrink2(Vec2::new(skew / 2.0, 0.0)), 8));
-    }
-    let (top, bottom) = if enabled {
-        (
-            lerp_color(accent(), Color32::WHITE, 0.15 * hot),
-            accent_deep(),
-        )
+    let fill = if enabled {
+        lerp_color(light, Color32::WHITE, 0.10 * hot)
     } else {
-        (surface_hi(), surface())
+        surface_hi()
     };
-    // Degradado horizontal aproximado con dos triángulos de color por vértice.
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(points[0], top);
-    mesh.colored_vertex(points[1], lerp_color(top, bottom, 0.6));
-    mesh.colored_vertex(points[2], bottom);
-    mesh.colored_vertex(points[3], lerp_color(top, bottom, 0.4));
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(Shape::mesh(mesh));
-    painter.add(Shape::closed_line(
-        points,
-        Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.18 + 0.3 * hot)),
-    ));
+    let slanted = |r: Rect| {
+        let skew = r.height() * 0.22;
+        vec![
+            r.left_top() + Vec2::new(skew, 0.0),
+            r.right_top(),
+            r.right_bottom() - Vec2::new(skew, 0.0),
+            r.left_bottom(),
+        ]
+    };
+    if hot > 0.01 {
+        let halo = epaint::Shadow {
+            offset: [0, 4],
+            blur: 30,
+            spread: 0,
+            color: light.gamma_multiply(0.45 * hot),
+        };
+        painter.add(halo.as_shape(rect.shrink2(Vec2::new(8.0, 2.0)), 8));
+        painter.add(Shape::closed_line(
+            slanted(rect.expand(5.0)),
+            Stroke::new(2.0, Color32::WHITE.gamma_multiply(hot)),
+        ));
+    }
+    painter.add(Shape::convex_polygon(slanted(rect), fill, Stroke::NONE));
     let ink = if enabled {
-        Color32::from_rgb(0x08, 0x12, 0x16)
+        Color32::from_rgb(0x0B, 0x07, 0x10)
     } else {
         muted()
     };
@@ -603,91 +606,17 @@ pub fn slanted_button(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        display(21.0),
+        poster(rect.height() * 0.42),
         ink,
     );
     response
 }
 
-/// Chip informativo con icono dibujado; devuelve su rectángulo.
-pub fn chip(
-    painter: &Painter,
-    left_center: Pos2,
-    label: &str,
-    icon: impl Fn(&Painter, Pos2, Color32),
-) -> Rect {
-    let galley = painter.layout_no_wrap(label.to_owned(), font(13.0), text());
-    let rect = Rect::from_min_size(
-        Pos2::new(left_center.x, left_center.y - 15.0),
-        Vec2::new(galley.size().x + 44.0, 30.0),
-    );
-    painter.rect_filled(rect, 15, Color32::from_black_alpha(90));
-    painter.rect_stroke(
-        rect,
-        15,
-        Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.10)),
-        StrokeKind::Inside,
-    );
-    icon(
-        painter,
-        Pos2::new(rect.left() + 17.0, rect.center().y),
-        accent(),
-    );
-    painter.galley(
-        Pos2::new(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        text(),
-    );
-    rect
-}
-
-/// Logo «Monolito» (mismas coordenadas que `assets/brand/titanyx-mark.svg`,
-/// lienzo de 128×128) centrado en `center` con `size` px de lado.
-pub fn logo_mark(painter: &Painter, center: Pos2, size: f32) {
-    const ACCENT: Color32 = Color32::from_rgb(0x2F, 0xD3, 0xC5);
-    const INK: Color32 = Color32::from_rgb(0xEE, 0xF1, 0xF6);
-    const SHIELD: Color32 = Color32::from_rgb(0x16, 0x1A, 0x24);
-    let scale = size / 128.0;
-    let origin = center - Vec2::splat(size / 2.0);
-    let points = |coords: &[(f32, f32)]| -> Vec<Pos2> {
-        coords
-            .iter()
-            .map(|&(x, y)| origin + Vec2::new(x, y) * scale)
-            .collect()
-    };
-    let shield = points(&[
-        (20.0, 8.0),
-        (108.0, 8.0),
-        (120.0, 20.0),
-        (120.0, 90.0),
-        (64.0, 120.0),
-        (8.0, 90.0),
-        (8.0, 20.0),
-    ]);
-    painter.add(Shape::convex_polygon(shield.clone(), SHIELD, Stroke::NONE));
-    painter.add(Shape::closed_line(
-        shield,
-        Stroke::new((3.5 * scale).max(1.2), ACCENT),
-    ));
-    painter.add(Shape::convex_polygon(
-        points(&[(30.0, 28.0), (98.0, 28.0), (92.0, 40.0), (36.0, 40.0)]),
-        INK,
-        Stroke::NONE,
-    ));
-    painter.add(Shape::convex_polygon(
-        points(&[(55.0, 40.0), (73.0, 40.0), (73.0, 62.0), (55.0, 74.0)]),
-        INK,
-        Stroke::NONE,
-    ));
-    painter.add(Shape::convex_polygon(
-        points(&[
-            (55.0, 80.0),
-            (73.0, 68.0),
-            (73.0, 94.0),
-            (64.0, 102.0),
-            (55.0, 94.0),
-        ]),
-        ACCENT,
-        Stroke::NONE,
-    ));
+/// Fondo «aurora»: degradado del tema + tres bandas de luz que ondulan
+/// lentamente, teñidas con `tint`. Barato: tres mallas de ~150 vértices.
+pub fn aurora(painter: &Painter, rect: Rect, tint: Color32, time: f64, strength: f32) {
+    let _ = time;
+    painter.rect_filled(rect, 0, bg());
+    let glow = lerp_color(bg(), tint, 0.26 * strength);
+    gradient_rect(painter, rect, 0.0, glow, bg());
 }

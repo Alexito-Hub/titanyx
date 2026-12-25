@@ -50,6 +50,12 @@ impl ThumbnailCache {
         self.failed.clear();
     }
 
+    /// Proporción de una carátula ya cargada.
+    pub fn aspect(&self, id: i64) -> Option<f32> {
+        let size = self.textures.peek(&id)?.resolution_vec2();
+        Some(size.x / size.y.max(1.0))
+    }
+
     pub fn get(&mut self, ctx: &egui::Context, game: &GameEntry) -> Option<&egui::TextureHandle> {
         let path = game.boxart.as_deref()?;
         if self.failed.contains(&game.id) {

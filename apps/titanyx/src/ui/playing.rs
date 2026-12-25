@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use eframe::egui::{self, Align2, Color32, Key, Pos2, Rect, Sense, Stroke, TextureOptions, Vec2};
+use eframe::egui::{self, Align2, Color32, Key, Pos2, Rect, Stroke, TextureOptions, Vec2};
 use titanyx_ipc::ToRunner;
 use titanyx_launcher::System;
 use titanyx_library::GameEntry;
@@ -21,6 +21,8 @@ pub struct PlayingState {
     pub system: System,
     pub display_title: String,
     pub paused: bool,
+    /// Opción elegida con las flechas en el menú de pausa.
+    pub pause_choice: usize,
     pub show_settings: bool,
     pub fullscreen: bool,
     pub fullscreen_bar_revealed: bool,
@@ -64,6 +66,7 @@ impl PlayingState {
             system,
             display_title,
             paused: false,
+            pause_choice: 0,
             show_settings: false,
             fullscreen: false,
             fullscreen_bar_revealed: false,
@@ -301,10 +304,10 @@ impl App {
         painter.rect_filled(viewport, 0, Color32::from_black_alpha(168));
         let card = Rect::from_center_size(viewport.center(), Vec2::new(360.0, 356.0));
         theme::soft_shadow(painter, card, 24, 0.9);
-        painter.rect_filled(card, 24, theme::surface());
+        painter.rect_filled(card, theme::CORNER, theme::surface());
         painter.rect_stroke(
             card,
-            24,
+            theme::CORNER,
             Stroke::new(1.2, theme::accent().gamma_multiply(0.55)),
             egui::StrokeKind::Inside,
         );
@@ -312,8 +315,8 @@ impl App {
         painter.text(
             Pos2::new(card.center().x, card.top() + 36.0),
             Align2::CENTER_CENTER,
-            "EN PAUSA",
-            display(14.0),
+            "En pausa",
+            display(15.0),
             theme::accent(),
         );
         let elided = theme::elide(painter, title, &display(22.0), card.width() - 48.0);
@@ -335,52 +338,46 @@ impl App {
         let mut y = card.top() + 102.0;
         let btn_w = card.width() - 56.0;
         let mut chosen = None;
+        // Flechas y Enter: el menú se maneja sin ratón.
+        let options: Vec<usize> = (0..buttons.len())
+            .filter(|&i| save_states || (i != 1 && i != 2))
+            .collect();
+        let (up, down, enter) = ui.input(|i| {
+            (
+                i.key_pressed(Key::ArrowUp),
+                i.key_pressed(Key::ArrowDown),
+                i.key_pressed(Key::Enter),
+            )
+        });
+        let current = self.playing.as_ref().map_or(0, |p| p.pause_choice);
+        let position = options.iter().position(|&i| i == current).unwrap_or(0);
+        let position = if up {
+            position.saturating_sub(1)
+        } else if down {
+            (position + 1).min(options.len() - 1)
+        } else {
+            position
+        };
+        let current = options[position];
+        if let Some(playing) = self.playing.as_mut() {
+            playing.pause_choice = current;
+        }
+        if enter {
+            chosen = Some(current);
+        }
         for (idx, (label, primary, danger)) in buttons.into_iter().enumerate() {
             // PS3 y PS4 solo guardan dentro del propio juego.
             if !save_states && (idx == 1 || idx == 2) {
                 continue;
             }
             let r = Rect::from_min_size(Pos2::new(card.left() + 28.0, y), Vec2::new(btn_w, 40.0));
-            let resp = ui.interact(r, egui::Id::unique(("pause-btn", idx)), Sense::click());
-            let hover = ui
-                .ctx()
-                .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-            if primary {
-                theme::gradient_rect(
-                    painter,
-                    r,
-                    20.0,
-                    theme::lerp_color(theme::accent(), Color32::WHITE, 0.12 * hover),
-                    theme::accent_deep(),
-                );
-                painter.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    label,
-                    font(15.0),
-                    theme::bg(),
-                );
-            } else {
-                let hi = if danger {
-                    theme::lerp_color(theme::surface_hi(), theme::DANGER, 0.35)
-                } else {
-                    theme::surface_hi()
-                };
-                painter.rect_filled(r, 20, theme::lerp_color(theme::bg(), hi, 0.4 + 0.6 * hover));
-                let stroke = if danger {
-                    theme::lerp_color(theme::line(), theme::DANGER, 0.7 * hover)
-                } else {
-                    theme::lerp_color(theme::line(), theme::accent(), 0.5 * hover)
-                };
-                painter.rect_stroke(r, 20, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
-                painter.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    label,
-                    font(14.5),
-                    theme::text(),
-                );
-            }
+            let look = match (primary, danger) {
+                (true, _) => theme::Look::Primary,
+                (_, true) => theme::Look::Danger,
+                _ => theme::Look::Plain,
+            };
+            let id = egui::Id::unique(("pause-btn", idx));
+            let resp = theme::flat_button(ui, r, label, look, false, idx == current, id);
             if resp.clicked() {
                 chosen = Some(idx);
             }
@@ -422,17 +419,17 @@ fn paint_loading_stage(
     let center = viewport.center();
     let card = Rect::from_center_size(center, Vec2::new(420.0, 152.0));
     theme::soft_shadow(painter, card, 22, 0.8);
-    painter.rect_filled(card, 22, theme::surface());
+    painter.rect_filled(card, theme::CORNER, theme::surface());
     painter.rect_stroke(
         card,
-        22,
+        theme::CORNER,
         Stroke::new(1.2, palette.top.gamma_multiply(0.65)),
         egui::StrokeKind::Inside,
     );
     painter.text(
         Pos2::new(card.center().x, card.top() + 34.0),
         Align2::CENTER_CENTER,
-        system.label().to_uppercase(),
+        system.label(),
         display(13.0),
         theme::accent(),
     );

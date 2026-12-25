@@ -159,7 +159,7 @@ impl App {
 
         let area = ui.max_rect();
         let time = ui.input(|i| i.time);
-        theme::aurora(ui.painter(), area, theme::accent(), time, 0.6);
+        self.room_backdrop(ui, super::home::Spot::Posters);
         if self.header(
             ui,
             area,
@@ -184,33 +184,15 @@ impl App {
             let width = 150.0;
             let rect =
                 Rect::from_min_size(Pos2::new(x, area.top() + 104.0), Vec2::new(width, 40.0));
-            let response = ui.interact(
-                rect,
-                egui::Id::unique(("plugins-tab", label.as_str())),
-                Sense::click(),
-            );
             let active = self.plugins_view.tab == tab;
-            let t = ui.ctx().animate_bool_with_time(response.id, active, 0.15);
-            let painter = ui.painter();
-            painter.rect_filled(
+            let response = theme::flat_button(
+                ui,
                 rect,
-                20,
-                theme::lerp_color(theme::surface(), theme::accent(), t * 0.9),
-            );
-            if tab_focus == Some(idx) {
-                painter.rect_stroke(
-                    rect.expand(2.0),
-                    22,
-                    Stroke::new(2.0, theme::accent()),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                font(15.0),
-                theme::lerp_color(theme::text(), theme::bg(), t),
+                &label,
+                theme::Look::Plain,
+                active,
+                tab_focus == Some(idx),
+                egui::Id::unique(("plugins-tab", label.as_str())),
             );
             if response.clicked() && !active {
                 self.plugins_view.tab = tab;
@@ -236,7 +218,7 @@ impl App {
         if tab_focus == Some(2) {
             ui.painter().rect_stroke(
                 install_local_rect.expand(2.0),
-                22,
+                theme::CORNER,
                 Stroke::new(2.0, theme::accent()),
                 egui::StrokeKind::Outside,
             );
@@ -398,7 +380,7 @@ impl App {
 
         let area = ui.max_rect();
         let time = ui.input(|i| i.time);
-        theme::aurora(ui.painter(), area, theme::accent(), time, 0.6);
+        self.room_backdrop(ui, super::home::Spot::Posters);
         let subtitle = format!(
             "{} juegos con licencia que permite descargarlos · se añaden solos a tu biblioteca",
             catalog.games.len()
@@ -691,7 +673,7 @@ impl App {
 
         let area = ui.max_rect();
         let time = ui.input(|i| i.time);
-        theme::aurora(ui.painter(), area, theme::accent(), time, 0.6);
+        self.room_backdrop(ui, super::home::Spot::Posters);
 
         let subtitle = match &state {
             LocalCatalogState::Ready(resp) => format!(
@@ -729,10 +711,11 @@ impl App {
             Pos2::new(search_btn_rect.left() - 10.0, bar_top + 38.0),
         );
 
-        ui.painter().rect_filled(input_rect, 19, theme::surface());
+        ui.painter()
+            .rect_filled(input_rect, theme::CORNER, theme::surface());
         ui.painter().rect_stroke(
             input_rect,
-            19,
+            theme::CORNER,
             Stroke::new(1.0, theme::line()),
             egui::StrokeKind::Inside,
         );
@@ -776,14 +759,14 @@ impl App {
         if toolbar_focus == Some(0) {
             ui.painter().rect_stroke(
                 search_btn_rect.expand(2.0),
-                21,
+                theme::CORNER,
                 Stroke::new(2.0, theme::accent()),
                 egui::StrokeKind::Outside,
             );
         } else if toolbar_focus == Some(2) {
             ui.painter().rect_stroke(
                 refresh_rect.expand(2.0),
-                21,
+                theme::CORNER,
                 Stroke::new(2.0, theme::accent()),
                 egui::StrokeKind::Outside,
             );
@@ -812,7 +795,7 @@ impl App {
         if toolbar_focus == Some(1) {
             ui.painter().rect_stroke(
                 add_src_rect.expand(2.0),
-                21,
+                theme::CORNER,
                 Stroke::new(2.0, theme::accent()),
                 egui::StrokeKind::Outside,
             );
@@ -830,7 +813,7 @@ impl App {
         if toolbar_focus == Some(3) {
             ui.painter().rect_stroke(
                 folder_rect.expand(2.0),
-                21,
+                theme::CORNER,
                 Stroke::new(2.0, theme::accent()),
                 egui::StrokeKind::Outside,
             );
@@ -1016,10 +999,11 @@ impl App {
             Pos2::new(area.center().x, area.top() + card_h / 2.0 + 4.0),
             Vec2::new(card_w, card_h),
         );
-        ui.painter().rect_filled(card, 22, theme::surface());
+        ui.painter()
+            .rect_filled(card, theme::CORNER, theme::surface());
         ui.painter().rect_stroke(
             card,
-            22,
+            theme::CORNER,
             Stroke::new(1.0, theme::line()),
             egui::StrokeKind::Inside,
         );
@@ -1267,52 +1251,25 @@ impl App {
 
     /// Cabecera con «volver»; devuelve `true` si se pulsó.
     fn header(&self, ui: &mut egui::Ui, area: Rect, title: &str, subtitle: &str) -> bool {
-        let painter = ui.painter().clone();
-        let back_center = Pos2::new(area.left() + 64.0, area.top() + 52.0);
-        let back = ui.interact(
-            Rect::from_center_size(back_center, Vec2::splat(44.0)),
-            egui::Id::unique(("back", title)),
-            Sense::click(),
-        );
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(back.id, back.hovered(), 0.12);
-        painter.circle_filled(
-            back_center,
-            22.0,
-            theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
-        );
-        let chevron = Stroke::new(2.4, theme::text());
-        painter.line_segment(
-            [
-                back_center + Vec2::new(4.0, -8.0),
-                back_center + Vec2::new(-4.0, 0.0),
-            ],
-            chevron,
-        );
-        painter.line_segment(
-            [
-                back_center + Vec2::new(-4.0, 0.0),
-                back_center + Vec2::new(4.0, 8.0),
-            ],
-            chevron,
-        );
+        let back_center = Pos2::new(area.left() + 78.0, area.top() + 44.0);
+        let back = super::consoles::back_button(ui, back_center, false);
+        let painter = ui.painter();
         painter.text(
-            back_center + Vec2::new(40.0, -12.0),
+            back_center + Vec2::new(40.0, -7.0),
             Align2::LEFT_CENTER,
             title,
-            font(30.0),
+            theme::poster(42.0),
             theme::text(),
         );
-        let subtitle = theme::elide(&painter, subtitle, &font(14.0), area.width() - 200.0);
+        let subtitle = theme::elide(painter, subtitle, &font(15.0), area.width() - 200.0);
         painter.text(
-            back_center + Vec2::new(41.0, 18.0),
+            back_center + Vec2::new(41.0, 25.0),
             Align2::LEFT_CENTER,
             subtitle,
-            font(14.0),
+            font(15.0),
             theme::muted(),
         );
-        back.clicked()
+        back
     }
 
     /// Tarjeta informativa centrada; devuelve `true` si se pulsó su botón.
@@ -1331,7 +1288,7 @@ impl App {
             Pos2::new(area.center().x, area.top() + 40.0 + height / 2.0),
             Vec2::new(640.0, height),
         );
-        painter.rect_filled(card, 24, theme::surface());
+        painter.rect_filled(card, theme::CORNER, theme::surface());
         painter.text(
             Pos2::new(card.center().x, card.top() + 40.0),
             Align2::CENTER_CENTER,
@@ -1405,8 +1362,9 @@ impl App {
             }
             painter.rect_filled(
                 rect,
-                20,
-                theme::lerp_color(theme::surface(), theme::surface_hi(), t * 0.6),
+                theme::CORNER,
+                theme::lerp_color(theme::surface(), theme::surface_hi(), t * 0.6)
+                    .gamma_multiply(0.90),
             );
             if is_selected {
                 theme::selection_ring(&painter, rect.shrink(4.0), 18.0, t * 0.8, time);
@@ -1429,14 +1387,14 @@ impl App {
                 && let Some(texture) = self.remote_thumbs.get(ui.ctx(), url)
             {
                 let uv = theme::cover_uv(texture.resolution_vec2(), thumb_rect.size());
-                painter.rect_filled(thumb_rect, 10, theme::bg());
+                painter.rect_filled(thumb_rect, theme::CORNER, theme::bg());
                 painter.add(
-                    egui::epaint::RectShape::filled(thumb_rect, 10, Color32::WHITE)
+                    egui::epaint::RectShape::filled(thumb_rect, theme::CORNER, Color32::WHITE)
                         .with_texture(texture.id(), uv),
                 );
                 painter.rect_stroke(
                     thumb_rect,
-                    10,
+                    theme::CORNER,
                     Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.14)),
                     egui::StrokeKind::Inside,
                 );
@@ -1446,7 +1404,14 @@ impl App {
             };
             if !painted_cover {
                 let badge = Pos2::new(rect.left() + 43.0, rect.center().y);
-                painter.circle_filled(badge, 20.0, row.badge.1);
+                let square = Rect::from_center_size(badge, Vec2::splat(44.0));
+                painter.rect_filled(square, theme::CORNER, row.badge.1.gamma_multiply(0.28));
+                painter.rect_stroke(
+                    square,
+                    theme::CORNER,
+                    Stroke::new(1.0, row.badge.1),
+                    egui::StrokeKind::Inside,
+                );
                 painter.text(
                     badge,
                     Align2::CENTER_CENTER,
@@ -1562,67 +1527,12 @@ fn pill_button(
     style: ButtonStyle,
     id: egui::Id,
 ) -> bool {
-    let sense = if style == ButtonStyle::Disabled {
-        Sense::hover()
-    } else {
-        Sense::click()
+    let look = match style {
+        ButtonStyle::Primary => theme::Look::Primary,
+        ButtonStyle::Quiet => theme::Look::Plain,
+        ButtonStyle::Disabled => theme::Look::Disabled,
     };
-    let response = ui.interact(rect, id, sense);
-    let hover = ui.ctx().animate_bool_with_time(
-        response.id,
-        response.hovered() && style != ButtonStyle::Disabled,
-        0.12,
-    );
-    let painter = ui.painter();
-    let radius = (rect.height() / 2.0) as u8;
-    match style {
-        ButtonStyle::Primary => {
-            theme::gradient_rect(
-                painter,
-                rect,
-                rect.height() / 2.0,
-                theme::lerp_color(theme::accent(), Color32::WHITE, 0.12 * hover),
-                theme::accent_deep(),
-            );
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                font(15.0),
-                Color32::from_rgb(0x0E, 0x10, 0x16),
-            );
-        }
-        ButtonStyle::Quiet => {
-            painter.rect_filled(
-                rect,
-                radius,
-                theme::lerp_color(theme::surface_hi(), theme::line(), hover),
-            );
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                font(15.0),
-                theme::text(),
-            );
-        }
-        ButtonStyle::Disabled => {
-            painter.rect_stroke(
-                rect,
-                radius,
-                Stroke::new(1.0, theme::line()),
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                font(15.0),
-                theme::muted(),
-            );
-        }
-    }
-    response.clicked()
+    theme::flat_button(ui, rect, label, look, false, false, id).clicked()
 }
 
 fn kind_badge(kind: &str) -> (&'static str, Color32) {
@@ -1643,50 +1553,7 @@ fn filter_chip(
     focused: bool,
     id: egui::Id,
 ) -> bool {
-    let response = ui.interact(rect, id, Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(response.id, response.hovered(), 0.12);
-    let painter = ui.painter();
-    let radius = (rect.height() / 2.0) as u8;
-    if active {
-        painter.rect_filled(rect, radius, theme::accent());
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font(13.0),
-            Color32::from_rgb(0x0E, 0x10, 0x16),
-        );
-    } else {
-        painter.rect_filled(
-            rect,
-            radius,
-            theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
-        );
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0, theme::line()),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font(13.0),
-            theme::text(),
-        );
-    }
-    if focused {
-        painter.rect_stroke(
-            rect.expand(2.0),
-            radius.saturating_add(2),
-            Stroke::new(2.0, theme::accent()),
-            egui::StrokeKind::Outside,
-        );
-    }
-    response.clicked()
+    theme::flat_button(ui, rect, label, theme::Look::Plain, active, focused, id).clicked()
 }
 
 fn form_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {

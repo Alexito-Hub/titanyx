@@ -27,7 +27,7 @@ PlayStation 3, Titanyx puede descargar el firmware oficial de Sony.
 
 ## Instalación rápida (Windows)
 
-Descarga el instalador `Titanyx-Setup-0.3.1.exe` desde la
+Descarga el instalador `Titanyx-Setup-0.4.0.exe` desde la
 [web oficial](https://alexito-hub.github.io/titanyx/) o desde
 [GitHub Releases](https://github.com/Alexito-Hub/titanyx/releases/latest).
 

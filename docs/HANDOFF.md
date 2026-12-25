@@ -319,3 +319,23 @@ núcleos libretro corren en el runner como el resto. Diseño en
   (`dolphin_gc_sp1`) y la conexión de Wii.
 - **Web v0.3.0:** explica los núcleos integrados, los perfiles de controles y
   la incompatibilidad de los estados antiguos de PCSX2.
+
+## 12. Interfaz con escenas 3D (2026-12-24)
+
+- **Cuarto** (`ui/home.rs`): inicio. Cada objeto lleva a una pantalla; la tele
+  muestra la portada del último juego (`App::recent`).
+- **Garaje** (`ui/consoles.rs`): elegir consola, un render por consola.
+- **Cine** (`ui/system.rs`): juegos de una consola. La escena se hace en vivo
+  con la portada que baja el scraper (`covers.rs` saca fondo y colores;
+  `ui/scene.rs` proyecta la caja). Sin portada, la caja lleva el título.
+- **Todos los juegos** (`ui/library.rs`): portadas, buscador y filtro.
+- Decorados en `assets/scenes`; las fuentes three.js están en `src/`. Si se
+  cambia la cámara de un render, hay que cambiar la constante de `ui/scene.rs`.
+- Los nombres de arcade salen de las listas FBNeo/MAME (`arcade::game_title`).
+- Los plugins del registro deben pedir `min-titanyx = ">=0.1"`: `"0.1"` significa
+  solo 0.1.x y las versiones nuevas los rechazan.
+- Estilo común: esquinas rectas (`theme::CORNER`), un solo botón
+  (`theme::flat_button`) que se enciende al señalarlo, y de fondo el cuarto
+  acercado al objeto que abrió el menú (`App::room_backdrop`).
+- En el cuarto no hay botones: `cuarto-objetos.png` da la silueta de cada objeto
+  para detectar el ratón e iluminarlo, y `scene::speech` escribe el cuadro de texto.

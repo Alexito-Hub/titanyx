@@ -7,6 +7,7 @@
 mod background;
 mod compat;
 mod controls;
+mod covers;
 mod firmware;
 mod installs;
 mod migrate;
@@ -248,8 +249,12 @@ fn main() -> anyhow::Result<()> {
             let compat = CompatService::spawn(data.join("compat_cache.json"), cc.egui_ctx.clone())?;
             let arcade_dats = Arc::new(Mutex::new(None));
             spawn_reload_arcade_dats(&paths.system_dir, &arcade_dats, &cc.egui_ctx);
-            let background =
-                background::spawn(catalog_path.clone(), media_dir.clone(), cc.egui_ctx.clone())?;
+            let background = background::spawn(
+                catalog_path.clone(),
+                media_dir.clone(),
+                paths.system_dir.clone(),
+                cc.egui_ctx.clone(),
+            )?;
             let remote_thumbs =
                 RemoteThumbCache::new(media_dir.join("plugin-thumbs"), cc.egui_ctx.clone());
             let scanner = scanner::spawn(catalog_path, cc.egui_ctx.clone())?;
@@ -303,6 +308,11 @@ fn main() -> anyhow::Result<()> {
                 installed: HashMap::new(),
                 games: Vec::new(),
                 thumbnails: ThumbnailCache::new(96),
+                scenes: ui::scene::Scenes::new(),
+                cover_art: covers::CoverArt::new(),
+                room_map: None,
+                window: egui::Rect::ZERO,
+                recent: None,
                 remote_thumbs,
                 session: None,
                 playing: None,
@@ -355,6 +365,8 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Screen {
     Home,
+    /// Garaje: elegir consola.
+    Consoles,
     System(System),
     Playing,
     Settings,
@@ -413,17 +425,26 @@ pub struct LocalPluginView {
     pub focus: LocalPluginFocus,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum HomeFocus {
-    #[default]
-    Tiles,
-    Shortcut(usize),
+#[derive(Default)]
+pub struct HomeState {
+    /// Consola elegida en el garaje.
+    pub selected: usize,
+    /// Objeto elegido en el cuarto.
+    pub spot: ui::home::Spot,
+    /// La cámara se está acercando a un objeto desde ese instante.
+    pub zoom: Option<(ui::home::Spot, f64)>,
+    /// Objeto del que habla el cuadro de texto y desde cuándo.
+    pub speaking: Option<(ui::home::Spot, f64)>,
+    /// Luz de su silueta y su sitio en el decorado.
+    pub highlight: Option<(ui::home::Spot, egui::TextureHandle, egui::Rect)>,
 }
 
-#[derive(Debug, Default)]
-pub struct HomeState {
-    pub selected: usize,
-    pub focus: HomeFocus,
+impl std::fmt::Debug for HomeState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HomeState")
+            .field("spot", &self.spot)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -437,8 +458,8 @@ pub enum SystemFocus {
 #[derive(Debug, Default)]
 pub struct SystemView {
     pub selected: usize,
-    /// Columnas de la cuadrícula en el último frame (para navegar arriba/abajo).
-    pub columns: usize,
+    /// Juego en escena y desde cuándo (animación de entrada).
+    pub stage: Option<(Option<i64>, f64)>,
     /// Índice enfocado cuando la lista está vacía (entre cargar y buscar).
     pub empty_selected: usize,
     /// Zona enfocada en la pantalla de consola (cabecera, fila de juegos o barra inferior).
@@ -468,8 +489,6 @@ impl Default for LibraryFocus {
 pub struct LibraryView {
     pub query: String,
     pub system_filter: Option<System>,
-    pub confirm_delete: Option<i64>,
-    pub confirm_btn: usize,
     pub focus: LibraryFocus,
     pub games: Vec<GameEntry>,
     pub storage_bytes: u64,
@@ -481,8 +500,6 @@ impl Default for LibraryView {
         Self {
             query: String::new(),
             system_filter: None,
-            confirm_delete: None,
-            confirm_btn: 0,
             focus: LibraryFocus::default(),
             games: Vec::new(),
             storage_bytes: 0,
@@ -533,6 +550,14 @@ pub struct App {
     pub installed: HashMap<System, bool>,
     pub games: Vec<GameEntry>,
     pub thumbnails: ThumbnailCache,
+    /// Decorados de la interfaz y portada grande del juego elegido.
+    pub scenes: ui::scene::Scenes,
+    pub cover_art: covers::CoverArt,
+    pub room_map: Option<ui::scene::RoomMap>,
+    /// Toda la ventana: las escenas pasan por debajo de la barra superior.
+    pub window: egui::Rect,
+    /// Último juego jugado (el que tiene la partida guardada más reciente).
+    pub recent: Option<GameEntry>,
     pub remote_thumbs: RemoteThumbCache,
     pub session: Option<GameSession>,
     pub playing: Option<PlayingState>,
@@ -579,6 +604,12 @@ impl App {
                 }
             }
             self.library_view.dirty = true;
+            let games = self.catalog.query_games(None, "", PAGE_SIZE)?;
+            self.recent = games
+                .into_iter()
+                .filter_map(|game| Some((self.last_played(&game)?, game)))
+                .max_by_key(|(played, _)| *played)
+                .map(|(_, game)| game);
             Ok(())
         })();
         if let Err(error) = result {
@@ -602,8 +633,54 @@ impl App {
         self.library_view.dirty = false;
     }
 
+    /// Cuándo se guardó por última vez la partida de un juego.
+    fn last_played(&self, game: &GameEntry) -> Option<std::time::SystemTime> {
+        let system = System::from_id(&game.system)?;
+        let cores: &[&str] = match system {
+            System::Arcade => &["fbneo", "mame2003_plus", "mame"],
+            _ => &[system.core()],
+        };
+        let saved = |path: PathBuf| std::fs::metadata(path).ok()?.modified().ok();
+        cores
+            .iter()
+            .flat_map(|core| {
+                let saves = titanyx_ipc::GameSavePaths::for_rom(
+                    &self.paths.saves_dir.join(core),
+                    std::path::Path::new(&game.path),
+                );
+                [
+                    saved(saves.auto_state.clone()),
+                    saved(saves.srm.clone()),
+                    saved(saves.slot(1)),
+                ]
+            })
+            .flatten()
+            .max()
+    }
+
+    /// Nombre para enseñar; los arcade se buscan en las listas de FBNeo y MAME.
+    pub fn game_title(&self, game: &GameEntry) -> String {
+        let dats = self.arcade_dats.lock().unwrap_or_else(|e| e.into_inner());
+        titanyx_launcher::arcade::game_title(&game.title, &game.system, dats.as_deref())
+    }
+
+    /// Abre la consola de un juego con él ya elegido.
+    pub fn show_game(&mut self, game: &GameEntry) {
+        let Some(system) = System::from_id(&game.system) else {
+            return;
+        };
+        self.home.selected = System::ALL.iter().position(|&s| s == system).unwrap_or(0);
+        self.open_system(system);
+        self.system_view.selected = self.games.iter().position(|g| g.id == game.id).unwrap_or(0);
+    }
+
+    /// De los juegos de una consola se vuelve al garaje.
+    pub fn leave_system(&mut self) {
+        self.go_home();
+        self.screen = Screen::Consoles;
+    }
+
     pub fn open_library(&mut self) {
-        self.library_view.confirm_delete = None;
         self.library_view.dirty = true;
         self.show_library = true;
     }
@@ -680,7 +757,6 @@ impl App {
         }
         self.system_view.confirm_delete = None;
         self.system_view.audit_cache = None;
-        self.library_view.confirm_delete = None;
         self.thumbnails.clear();
         self.refresh();
     }
@@ -1103,7 +1179,7 @@ impl App {
         let Some(system) = System::from_id(&game.system) else {
             return;
         };
-        let display_name = titanyx_launcher::detect::clean_display_title(&game.title, &game.system);
+        let display_name = self.game_title(game);
         if !self.is_installed(system) {
             self.installs.request(system.package());
             self.pending_launch = Some(game.clone());
@@ -1181,7 +1257,7 @@ impl App {
         resume_state: bool,
         engine: ArcadeEngine,
     ) {
-        let display_name = titanyx_launcher::detect::clean_display_title(&game.title, &game.system);
+        let display_name = self.game_title(game);
         self.current_arcade_engine = Some(engine);
         let options = LaunchOptions {
             resume_state,
@@ -1212,6 +1288,8 @@ impl App {
             Ok(session) => {
                 // Mientras se juega, el launcher suelta carátulas y pausa el scraper.
                 self.thumbnails.clear();
+                self.scenes.clear();
+                self.cover_art.clear();
                 self.background.pause();
                 self.gamepad.suspend();
                 self.playing = Some(PlayingState::new(
@@ -1653,13 +1731,12 @@ impl eframe::App for App {
                     settings_open: p.show_settings,
                     fullscreen: p.fullscreen,
                 };
-                ui::titlebar::show(ui, Some(info), false, None)
+                ui::titlebar::show(ui, Some(info), None)
             } else {
-                ui::titlebar::show(ui, None, self.screen != Screen::Settings, upd_ref)
+                ui::titlebar::show(ui, None, upd_ref)
             };
             match tb_action {
                 TitlebarAction::None => {}
-                TitlebarAction::OpenSettings => self.open_settings(),
                 TitlebarAction::TriggerUpdate => match self.updater.state() {
                     UpdateState::Available(_) => {
                         self.updater.start_download_and_install();
@@ -1689,6 +1766,7 @@ impl eframe::App for App {
             }
         }
 
+        let mut footer = None;
         if !is_playing {
             let vault_snap = self.vault.snapshot();
             let status = if vault_snap.busy {
@@ -1702,13 +1780,13 @@ impl eframe::App for App {
                 &[
                     ("D-Pad", "Navegar"),
                     ("LB/RB", "Filtro"),
-                    ("A", "Jugar/Acción"),
-                    ("Y", "Eliminar"),
-                    ("B", "Cerrar"),
+                    ("A", "Abrir"),
+                    ("B", "Volver"),
                 ]
             } else {
                 match &self.screen {
-                    Screen::Home => &[("D-Pad", "Mover"), ("A", "Abrir"), ("B", "Atrás")],
+                    Screen::Home => &[("D-Pad", "Mover"), ("A", "Abrir")],
+                    Screen::Consoles => &[("D-Pad", "Cambiar"), ("A", "Entrar"), ("B", "Volver")],
                     Screen::System(_) => &[
                         ("D-Pad", "Navegar"),
                         ("A", "Seleccionar"),
@@ -1745,24 +1823,46 @@ impl eframe::App for App {
                     Screen::Playing => &[],
                 }
             };
-            ui::footer(ui, &status, hints);
+            footer = Some((status, hints));
         }
-
-        if self.show_library {
-            self.library_modal(ui, &navs);
-        }
-        let navs = if self.show_library { Vec::new() } else { navs };
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ui::theme::bg()))
-            .show(ui, |ui| match self.screen.clone() {
-                Screen::Home => self.home_screen(ui, &navs),
-                Screen::System(system) => self.system_screen(ui, system, &navs),
-                Screen::Playing => self.playing_screen(ui),
-                Screen::Settings => self.settings_screen(ui, &navs),
-                Screen::Plugins => self.plugins_screen(ui, &navs),
-                Screen::Catalog(id) => self.catalog_screen(ui, &id, &navs),
-                Screen::LocalPlugin(id) => self.local_plugin_screen(ui, &id, &navs),
+            .show(ui, |ui| {
+                if is_playing {
+                    return self.playing_screen(ui);
+                }
+                // Las escenas llenan la ventana; el contenido empieza bajo la
+                // barra y, en los menús, acaba sobre el pie.
+                self.window = ui.max_rect();
+                let mut area = self.window;
+                area.min.y += ui::titlebar::HEIGHT;
+                let scene = !self.show_library
+                    && matches!(
+                        self.screen,
+                        Screen::Home | Screen::Consoles | Screen::System(_)
+                    );
+                if !scene {
+                    area.max.y -= 46.0;
+                }
+                ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                    if self.show_library {
+                        return self.library_screen(ui, &navs);
+                    }
+                    match self.screen.clone() {
+                        Screen::Home => self.home_screen(ui, &navs),
+                        Screen::Consoles => self.consoles_screen(ui, &navs),
+                        Screen::System(system) => self.system_screen(ui, system, &navs),
+                        Screen::Playing => {}
+                        Screen::Settings => self.settings_screen(ui, &navs),
+                        Screen::Plugins => self.plugins_screen(ui, &navs),
+                        Screen::Catalog(id) => self.catalog_screen(ui, &id, &navs),
+                        Screen::LocalPlugin(id) => self.local_plugin_screen(ui, &id, &navs),
+                    }
+                });
+                if let Some((status, hints)) = &footer {
+                    ui::footer_over(ui.painter(), self.window, status, hints);
+                }
             });
     }
 }

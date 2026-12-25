@@ -1,14 +1,16 @@
-//! Pantalla de un sistema, estilo consola: fila grande de carátulas con el
-//! título del juego elegido encima y una barra de acción limpia debajo
-//! («Jugar», metadatos de formato/tamaño sin rutas y «Eliminar» con confirmación).
+//! Cine: los juegos de una consola. El elegido llena la pantalla con una escena
+//! hecha en vivo a partir de su portada (fondo, luces y caja en 3D); abajo, la
+//! fila con todos. Sirve para cualquier juego: sin portada, la caja lleva su nombre.
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use titanyx_installer::Package;
+use titanyx_launcher::System;
 use titanyx_launcher::arcade::{ArcadeEngine, AuditStatus};
-use titanyx_launcher::{System, detect::clean_display_title};
 
-use super::home::{engine_name, install_progress_text, system_facts, system_title};
-use super::theme::{self, display, font};
+use super::consoles::back_button;
+use super::home::{install_progress_text, system_title};
+use super::scene::{self, Backdrop, Face};
+use super::theme::{self, display, font, poster};
 use crate::App;
 use crate::SystemFocus;
 use crate::compat::CompatTier;
@@ -36,9 +38,13 @@ enum BottomAction {
     CancelDelete,
 }
 
-/// Carátula de la fila (cuadrada, como en las consolas actuales).
-const CARD: f32 = 232.0;
-const GAP: f32 = 24.0;
+/// Alto de las cajas de la fila: normal y elegida.
+const ROW: f32 = 100.0;
+const ROW_SELECTED: f32 = 128.0;
+const GAP: f32 = 12.0;
+const MARGIN: f32 = 56.0;
+/// Ancho máximo de la columna de texto (a la derecha está la caja).
+const COLUMN: f32 = 560.0;
 
 impl App {
     pub fn system_screen(&mut self, ui: &mut egui::Ui, system: System, navs: &[Nav]) {
@@ -77,7 +83,8 @@ impl App {
             bottom_actions.push(BottomAction::PlayOrInstall);
             let installed = self.is_installed(system);
             let (has_auto_state, _) = self.cached_game_save_status(system, g);
-            if installed && has_auto_state && self.session.is_none() {
+            let confirming = self.system_view.confirm_delete == Some(g.id);
+            if installed && has_auto_state && !confirming && self.session.is_none() {
                 bottom_actions.push(BottomAction::LaunchFresh);
             }
             if system == System::Arcade {
@@ -117,7 +124,7 @@ impl App {
                     } else if self.system_view.focus != SystemFocus::Games {
                         self.system_view.focus = SystemFocus::Games;
                     } else {
-                        return self.go_home();
+                        return self.leave_system();
                     }
                 }
                 (SystemFocus::Header(i), Nav::Left) => {
@@ -221,7 +228,7 @@ impl App {
 
         if let Some(h) = run_header {
             match h {
-                HeaderAction::Back => return self.go_home(),
+                HeaderAction::Back => return self.leave_system(),
                 HeaderAction::InstallPs3Fw => self.install_ps3_firmware(),
                 HeaderAction::Ps3PkgRap => self.install_ps3_pkg_rap_dialog(),
                 HeaderAction::Ps4Mods => self.install_ps4_modules_dialog(),
@@ -247,62 +254,20 @@ impl App {
 
         let area = ui.max_rect();
         let time = ui.input(|i| i.time);
-        let palette = theme::palette(system);
-        theme::aurora(ui.painter(), area, palette.top, time, 0.8);
+        let shown = self.games.get(self.system_view.selected).cloned();
+        let light = self.paint_stage(ui, system, shown.as_ref(), time);
         let painter = ui.painter().clone();
 
-        // Cabecera: volver, fabricante y nombre del sistema; acciones limpias a la derecha.
-        let back_center = Pos2::new(area.left() + 64.0, area.top() + 56.0);
-        let back = ui.interact(
-            Rect::from_center_size(back_center, Vec2::splat(44.0)),
-            egui::Id::unique("back"),
-            Sense::click(),
-        );
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(back.id, back.hovered(), 0.12);
-        painter.circle_filled(
-            back_center,
-            22.0,
-            theme::lerp_color(Color32::from_black_alpha(90), theme::surface_hi(), hover),
-        );
-        let back_stroke = if header_focus == Some(HeaderAction::Back) {
-            Stroke::new(2.0, theme::accent())
-        } else {
-            Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.12))
-        };
-        painter.circle_stroke(back_center, 22.0, back_stroke);
-        let chevron = Stroke::new(2.4, theme::text());
-        painter.line_segment(
-            [
-                back_center + Vec2::new(4.0, -8.0),
-                back_center + Vec2::new(-4.0, 0.0),
-            ],
-            chevron,
-        );
-        painter.line_segment(
-            [
-                back_center + Vec2::new(-4.0, 0.0),
-                back_center + Vec2::new(4.0, 8.0),
-            ],
-            chevron,
-        );
-        if back.clicked() {
-            return self.go_home();
+        // Cabecera: volver y nombre de la consola; acciones a la derecha.
+        let back_center = Pos2::new(area.left() + MARGIN + 22.0, area.top() + 30.0);
+        if back_button(ui, back_center, header_focus == Some(HeaderAction::Back)) {
+            return self.leave_system();
         }
-        let (maker, year, _) = system_facts(system);
         painter.text(
-            back_center + Vec2::new(40.0, -14.0),
-            Align2::LEFT_CENTER,
-            format!("{maker}  ·  {year}"),
-            display(13.0),
-            theme::accent(),
-        );
-        painter.text(
-            back_center + Vec2::new(39.0, 10.0),
+            back_center + Vec2::new(38.0, 0.0),
             Align2::LEFT_CENTER,
             system_title(system),
-            display(32.0),
+            display(20.0),
             theme::text(),
         );
 
@@ -346,7 +311,6 @@ impl App {
         ) {
             self.import_games_dialog(Some(system));
         }
-        let mut counter_right = load_btn.left() - 18.0;
         let mut next_right = load_btn.left() - 10.0;
         if show_ps2_bios {
             let bios_btn = Rect::from_min_size(
@@ -364,7 +328,6 @@ impl App {
             ) {
                 self.install_ps2_bios_dialog();
             }
-            counter_right = bios_btn.left() - 18.0;
         } else if system == System::Ps3 {
             let pkg_btn = Rect::from_min_size(
                 Pos2::new(next_right - 124.0, back_center.y - 19.0),
@@ -382,7 +345,6 @@ impl App {
                 self.install_ps3_pkg_rap_dialog();
             }
             next_right = pkg_btn.left() - 10.0;
-            counter_right = pkg_btn.left() - 18.0;
             if show_ps3_fw {
                 let fw_btn = Rect::from_min_size(
                     Pos2::new(next_right - 150.0, back_center.y - 19.0),
@@ -399,7 +361,6 @@ impl App {
                 ) {
                     self.install_ps3_firmware();
                 }
-                counter_right = fw_btn.left() - 18.0;
             }
         } else if system == System::Ps4 {
             let mod_btn = Rect::from_min_size(
@@ -417,36 +378,14 @@ impl App {
             ) {
                 self.install_ps4_modules_dialog();
             }
-            counter_right = mod_btn.left() - 18.0;
         }
 
-        let games = self.games.len();
-        let counter = if games == 0 {
-            engine_name(system)
-        } else {
-            format!(
-                "{} / {games}  ·  {}",
-                self.system_view.selected + 1,
-                engine_name(system)
-            )
-        };
-        painter.text(
-            Pos2::new(counter_right, back_center.y),
-            Align2::RIGHT_CENTER,
-            counter,
-            font(15.0),
-            theme::muted(),
-        );
-
-        let mut y = area.top() + 110.0;
+        let mut y = area.top() + 70.0;
         if !self.is_installed(system) {
             y = self.install_card(
                 ui,
                 system.package(),
-                Rect::from_min_size(
-                    Pos2::new(area.left() + 56.0, y),
-                    Vec2::new(area.width() - 112.0, 92.0),
-                ),
+                Rect::from_min_size(Pos2::new(area.left() + MARGIN, y), Vec2::new(COLUMN, 92.0)),
                 time,
             );
             y += 14.0;
@@ -460,10 +399,7 @@ impl App {
             y = self.install_card(
                 ui,
                 Package::Ps3Firmware,
-                Rect::from_min_size(
-                    Pos2::new(area.left() + 56.0, y),
-                    Vec2::new(area.width() - 112.0, 92.0),
-                ),
+                Rect::from_min_size(Pos2::new(area.left() + MARGIN, y), Vec2::new(COLUMN, 92.0)),
                 time,
             );
             y += 14.0;
@@ -474,8 +410,8 @@ impl App {
                         ui,
                         pkg,
                         Rect::from_min_size(
-                            Pos2::new(area.left() + 56.0, y),
-                            Vec2::new(area.width() - 112.0, 92.0),
+                            Pos2::new(area.left() + MARGIN, y),
+                            Vec2::new(COLUMN, 92.0),
                         ),
                         time,
                     );
@@ -488,10 +424,7 @@ impl App {
         if vault_snap.busy {
             y = vault_progress_card(
                 &painter,
-                Rect::from_min_size(
-                    Pos2::new(area.left() + 56.0, y),
-                    Vec2::new(area.width() - 112.0, 68.0),
-                ),
+                Rect::from_min_size(Pos2::new(area.left() + MARGIN, y), Vec2::new(COLUMN, 68.0)),
                 &vault_snap.progress_text,
                 vault_snap.fraction,
                 time,
@@ -505,10 +438,7 @@ impl App {
             let text = "PS4 es experimental: carga los juegos en carpeta (CUSAxxxxx con eboot.bin y sce_sys/param.sfo).";
             y = note_card(
                 &painter,
-                Rect::from_min_size(
-                    Pos2::new(area.left() + 56.0, y),
-                    Vec2::new(area.width() - 112.0, 0.0),
-                ),
+                Rect::from_min_size(Pos2::new(area.left() + MARGIN, y), Vec2::new(COLUMN, 0.0)),
                 text,
             );
             y += 14.0;
@@ -520,10 +450,7 @@ impl App {
             };
             y = note_card(
                 &painter,
-                Rect::from_min_size(
-                    Pos2::new(area.left() + 56.0, y),
-                    Vec2::new(area.width() - 112.0, 0.0),
-                ),
+                Rect::from_min_size(Pos2::new(area.left() + MARGIN, y), Vec2::new(COLUMN, 0.0)),
                 text,
             );
             y += 14.0;
@@ -537,12 +464,12 @@ impl App {
             self.empty_state(ui, content, system);
             return;
         }
-        self.games_row(ui, content, system, time, bottom_focus, run_bottom);
+        self.games_row(ui, content, system, light, bottom_focus, run_bottom);
     }
 
     fn install_card(&mut self, ui: &mut egui::Ui, package: Package, rect: Rect, time: f64) -> f32 {
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 20, theme::surface());
+        painter.rect_filled(rect, theme::CORNER, theme::surface());
         let name = package.display_name();
         let (title, detail, fraction, failed) = match self.installs.state(package) {
             Some(InstallState::Running(progress)) => {
@@ -610,7 +537,7 @@ impl App {
                 .animate_bool_with_time(response.id, response.hovered(), 0.12);
             painter.rect_filled(
                 button,
-                20,
+                theme::CORNER,
                 theme::lerp_color(theme::surface_hi(), theme::accent(), 0.3 + 0.4 * hover),
             );
             painter.text(
@@ -633,243 +560,266 @@ impl App {
         rect.bottom()
     }
 
+    /// Consola sin juegos: la plataforma vacía y cómo llenarla.
     fn empty_state(&mut self, ui: &mut egui::Ui, area: Rect, system: System) {
         let painter = ui.painter().clone();
-        let center = Pos2::new(area.center().x, area.top() + area.height() * 0.32);
+        let left = area.left() + MARGIN;
+        let column = COLUMN.min(area.width() * 0.42);
         let (title, body) = if self.scanning {
             ("Actualizando biblioteca…", self.scan_status.clone())
         } else {
             (
-                "Sin juegos en esta consola",
-                format!(
-                    "Carga un juego de {} desde tu PC: Titanyx guardará su propia copia para que nunca se pierda.",
-                    system_title(system)
-                ),
+                "Aún no tienes juegos aquí",
+                "Carga uno desde tu PC. Titanyx guarda su propia copia para que no se pierda."
+                    .to_owned(),
             )
         };
-        painter.text(
-            center,
-            Align2::CENTER_CENTER,
-            title,
-            font(24.0),
-            theme::text(),
-        );
-        painter.text(
-            center + Vec2::new(0.0, 36.0),
-            Align2::CENTER_CENTER,
-            body,
-            font(15.0),
-            theme::muted(),
-        );
+        let y = area.top() + ((area.height() - 330.0) * 0.45).clamp(10.0, 150.0);
+        let size = scene::fitting_size(&painter, title, poster, column, 2, 64.0, 34.0);
+        let title = painter.layout(title.to_owned(), poster(size), theme::text(), column);
+        let body = painter.layout(body, font(17.0), theme::text().gamma_multiply(0.86), column);
+        let body_y = y + title.size().y + 14.0;
+        let button_y = body_y + body.size().y + 26.0;
+        painter.galley(Pos2::new(left, y), title, theme::text());
+        painter.galley(Pos2::new(left, body_y), body, theme::text());
 
-        let games_focus = self.system_view.focus == SystemFocus::Games;
-        if let Some(first_local) = self.installed_local_plugins.first().cloned() {
-            let left_btn =
-                Rect::from_center_size(center + Vec2::new(-122.0, 96.0), Vec2::new(224.0, 48.0));
-            let resp_load = ui.interact(
-                left_btn,
-                egui::Id::unique("empty-load-game"),
-                Sense::click(),
-            );
-            let hover_load =
-                ui.ctx()
-                    .animate_bool_with_time(resp_load.id, resp_load.hovered(), 0.12);
-            theme::gradient_rect(
-                &painter,
-                left_btn,
-                24.0,
-                theme::lerp_color(theme::accent(), Color32::WHITE, 0.1 * hover_load),
-                theme::accent_deep(),
-            );
-            if games_focus && self.system_view.empty_selected == 0 {
-                painter.rect_stroke(
-                    left_btn.expand(3.0),
-                    26,
-                    Stroke::new(2.0, theme::accent()),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            painter.text(
-                left_btn.center(),
-                Align2::CENTER_CENTER,
-                "+ Cargar juego…",
-                font(16.0),
-                theme::bg(),
-            );
-            if resp_load.clicked() {
-                self.import_games_dialog(Some(system));
-            }
-
-            let right_btn =
-                Rect::from_center_size(center + Vec2::new(122.0, 96.0), Vec2::new(224.0, 48.0));
-            let resp_src = ui.interact(
-                right_btn,
-                egui::Id::unique("empty-search-plugin"),
-                Sense::click(),
-            );
-            let hover_src = ui
-                .ctx()
-                .animate_bool_with_time(resp_src.id, resp_src.hovered(), 0.12);
-            painter.rect_filled(
-                right_btn,
-                24,
-                theme::lerp_color(theme::surface_hi(), theme::line(), hover_src),
-            );
-            let stroke = if games_focus && self.system_view.empty_selected == 1 {
-                Stroke::new(2.0, theme::accent())
-            } else {
-                Stroke::new(1.0, theme::accent().gamma_multiply(0.5))
-            };
-            painter.rect_stroke(right_btn, 24, stroke, egui::StrokeKind::Inside);
-            painter.text(
-                right_btn.center(),
-                Align2::CENTER_CENTER,
-                "Buscar juegos…",
-                font(16.0),
-                theme::text(),
-            );
-            if resp_src.clicked() {
-                self.open_local_plugin(first_local.manifest.id, Some(system));
-            }
+        let focused = |index| {
+            self.system_view.focus == SystemFocus::Games && self.system_view.empty_selected == index
+        };
+        let (load_focused, search_focused) = (focused(0), focused(1));
+        let light = scene::system_light(system);
+        let load = Rect::from_min_size(Pos2::new(left, button_y), Vec2::new(210.0, 56.0));
+        let label = if system == System::Ps4 {
+            "Cargar carpeta"
         } else {
-            let button =
-                Rect::from_center_size(center + Vec2::new(0.0, 96.0), Vec2::new(230.0, 48.0));
-            let response = ui.interact(button, egui::Id::unique("empty-load-only"), Sense::click());
-            let hover = ui
-                .ctx()
-                .animate_bool_with_time(response.id, response.hovered(), 0.12);
-            theme::gradient_rect(
+            "Cargar juego"
+        };
+        if theme::light_button(
+            ui,
+            load,
+            label,
+            egui::Id::unique("empty-load-game"),
+            light,
+            load_focused,
+            true,
+        )
+        .clicked()
+        {
+            self.import_games_dialog(Some(system));
+        }
+        if let Some(local) = self.installed_local_plugins.first().cloned() {
+            let search = Rect::from_min_size(
+                Pos2::new(load.right() + 16.0, button_y + 9.0),
+                Vec2::new(150.0, 38.0),
+            );
+            if header_pill(
+                ui,
                 &painter,
-                button,
-                24.0,
-                theme::lerp_color(theme::accent(), Color32::WHITE, 0.1 * hover),
-                theme::accent_deep(),
-            );
-            if games_focus {
-                painter.rect_stroke(
-                    button.expand(3.0),
-                    26,
-                    Stroke::new(2.0, theme::accent()),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            painter.text(
-                button.center(),
-                Align2::CENTER_CENTER,
-                "+ Cargar juego…",
-                font(16.0),
-                theme::bg(),
-            );
-            if response.clicked() {
-                self.import_games_dialog(Some(system));
+                search,
+                "Buscar juegos…",
+                true,
+                search_focused,
+                egui::Id::unique("empty-search-plugin"),
+            ) {
+                self.open_local_plugin(local.manifest.id, Some(system));
             }
         }
     }
 
-    /// Fila de carátulas con el título encima y la barra de acción limpia debajo.
+    /// Fondo de la escena: la portada difuminada en una pantalla enorme, las
+    /// luces con sus colores y la caja en 3D. Devuelve la luz principal.
+    fn paint_stage(
+        &mut self,
+        ui: &mut egui::Ui,
+        system: System,
+        game: Option<&titanyx_library::GameEntry>,
+        time: f64,
+    ) -> Color32 {
+        let ctx = ui.ctx().clone();
+        let painter = ui.painter().with_clip_rect(self.window);
+        let image = scene::fit(self.window);
+        let area = self.window;
+        let palette = theme::palette(system);
+        painter.rect_filled(area, 0, Color32::from_rgb(0x03, 0x02, 0x06));
+
+        // Entrada suave cada vez que cambia el juego.
+        let key = game.map(|g| g.id);
+        if self.system_view.stage.is_none_or(|(shown, _)| shown != key) {
+            self.system_view.stage = Some((key, time));
+        }
+        let since = self.system_view.stage.map_or(0.0, |(_, since)| since);
+        let t = ((time - since) / 0.38).clamp(0.0, 1.0) as f32;
+        let enter = 1.0 - (1.0 - t).powi(3);
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+
+        let path = game.and_then(|g| g.boxart.clone());
+        let art = path.as_deref().and_then(|p| self.cover_art.get(&ctx, p));
+        let art = art.map(|a| {
+            (
+                a.cover.id(),
+                a.cover.resolution_vec2(),
+                a.glow.id(),
+                a.glow.resolution_vec2(),
+                a.lights,
+            )
+        });
+        let [light_a, light_b] = art.map_or([scene::system_light(system); 2], |a| a.4);
+        if let Some((_, _, glow, size, _)) = art {
+            // Pantalla del fondo (22 × 12,5 en el render) y su reflejo.
+            let screen = |u: f32, v: f32| {
+                scene::STAGE_CAMERA.project(image, [-11.4 + 22.0 * u, 9.0, 12.75 - 12.5 * v])
+            };
+            let uv = theme::cover_uv(size, Vec2::new(22.0, 12.5));
+            // Teñida con la luz: una portada blanca no deja el fondo gris.
+            let tint = theme::lerp_color(Color32::WHITE, light_a, 0.62);
+            let level = |k: f32| theme::lerp_color(Color32::BLACK, tint, k * enter);
+            painter.add(scene::warped(Some(glow), uv, screen, |_| level(0.50)));
+            let floor = |u: f32, v: f32| {
+                scene::STAGE_CAMERA.project(image, [-11.4 + 22.0 * u, 9.0, 0.25 - 9.0 * v])
+            };
+            let flipped = Rect::from_min_max(uv.left_bottom(), uv.right_top());
+            painter.add(scene::warped(Some(glow), flipped, floor, |v| {
+                level(0.20 * (1.0 - v))
+            }));
+        }
+        for (backdrop, light) in [(Backdrop::LightA, light_a), (Backdrop::LightB, light_b)] {
+            if let Some(texture) = self.scenes.get(&ctx, backdrop) {
+                scene::image(&painter, image, texture, scene::additive(light, 0.92));
+            }
+        }
+        if let Some(game) = game {
+            let title = self.game_title(game);
+            // Mientras la portada se decodifica no se enseña una caja falsa.
+            let loading = path.is_some()
+                && art.is_none()
+                && self.cover_art.is_pending(path.as_deref().unwrap_or(""));
+            if !loading {
+                let (face, aspect) = match art {
+                    Some((cover, size, ..)) => (Face::Cover(cover), size.x / size.y.max(1.0)),
+                    None => (Face::Title(&title, palette), 0.75),
+                };
+                scene::stage_box(
+                    &painter,
+                    image,
+                    face,
+                    aspect,
+                    light_b,
+                    0.22 * (1.0 - enter),
+                    enter,
+                );
+            }
+        }
+        let dark = Color32::from_black_alpha;
+        scene::text_shade(&painter, area);
+        let bottom = Rect::from_min_max(Pos2::new(area.left(), area.bottom() - 250.0), area.max);
+        scene::vertical_fade(&painter, bottom, dark(0), dark(235));
+        let top = Rect::from_min_size(area.min, Vec2::new(area.width(), 110.0));
+        scene::vertical_fade(&painter, top, dark(170), dark(0));
+        light_a
+    }
+
+    /// Título y acciones a la izquierda; la fila con todos los juegos, abajo.
     fn games_row(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
         system: System,
-        time: f64,
+        light: Color32,
         bottom_focus: Option<BottomAction>,
         run_bottom: Option<BottomAction>,
     ) {
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
-        let margin = 64.0;
-        let free = area.height();
-        let card = (free - 190.0).clamp(150.0, CARD);
-        let row_top = area.top() + 70.0;
         let selected = self.system_view.selected.min(self.games.len() - 1);
+        let row_bottom = area.bottom() - 58.0;
 
-        let step = card + GAP;
-        let visible_w = area.width() - margin * 2.0;
-        let max_scroll = (self.games.len() as f32 * step - GAP - visible_w).max(0.0);
-        let target = (selected as f32 * step - visible_w * 0.4).clamp(0.0, max_scroll);
+        // Ancho de cada caja según su portada, y desplazamiento de la fila.
+        let mut boxes = Vec::with_capacity(self.games.len());
+        let mut x = 0.0;
+        for index in 0..self.games.len() {
+            let item = self.games[index].clone();
+            let t = ctx.animate_bool_with_time(
+                egui::Id::unique(("game", item.id)),
+                index == selected,
+                0.18,
+            );
+            let height = ROW + (ROW_SELECTED - ROW) * t;
+            let aspect = self
+                .thumbnails
+                .aspect(item.id)
+                .unwrap_or(0.75)
+                .clamp(0.55, 1.5);
+            boxes.push((x, Vec2::new(height * aspect, height), t));
+            x += height * aspect + GAP;
+        }
+        let visible = area.width() - MARGIN * 2.0;
+        let target = (boxes[selected].0 - visible * 0.4).clamp(0.0, (x - GAP - visible).max(0.0));
         let scroll = ctx.animate_value_with_time(egui::Id::unique("games-scroll"), target, 0.22);
 
         let game = self.games[selected].clone();
-        let display_title = clean_display_title(&game.title, &game.system);
-        let title = theme::elide(&painter, &display_title, &display(30.0), visible_w);
-        painter.text(
-            Pos2::new(area.left() + margin, area.top() + 26.0),
-            Align2::LEFT_CENTER,
-            title,
-            display(30.0),
-            theme::text(),
-        );
-
-        let clip = Rect::from_min_max(
-            Pos2::new(area.left(), row_top - 24.0),
-            Pos2::new(area.right(), row_top + card + 24.0),
-        );
-        let row_painter = painter.with_clip_rect(clip);
-        let palette = theme::palette(system);
         let mut to_launch = None;
-        for (index, item) in self.games.iter().enumerate() {
-            let x = area.left() + margin + index as f32 * step - scroll;
-            if x > area.right() || x + card < area.left() {
+        for (index, &(offset, size, t)) in boxes.iter().enumerate() {
+            let rect = Rect::from_min_size(
+                Pos2::new(area.left() + MARGIN + offset - scroll, row_bottom - size.y),
+                size,
+            );
+            if rect.left() > area.right() || rect.right() < area.left() {
                 continue;
             }
-            let base = Rect::from_min_size(Pos2::new(x, row_top), Vec2::splat(card));
-            let is_selected = index == selected;
-            let t =
-                ctx.animate_bool_with_time(egui::Id::unique(("game", item.id)), is_selected, 0.16);
-            let rect = Rect::from_center_size(base.center(), base.size() * (1.0 + 0.06 * t));
+            let item = self.games[index].clone();
+            let title = self.game_title(&item);
             let response = ui.interact(
-                base.intersect(clip),
+                rect,
                 egui::Id::unique(("game-hit", item.id)),
                 Sense::click(),
             );
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &title));
             if response.clicked() {
-                if is_selected {
+                if index == selected {
                     to_launch = Some(item.clone());
                 } else {
                     self.system_view.selected = index;
                     self.system_view.confirm_delete = None;
                 }
             }
-            if response.double_clicked() {
-                to_launch = Some(item.clone());
-            }
-
-            theme::soft_shadow(&row_painter, rect, 18, 0.7 + 0.3 * t);
-            if is_selected {
-                theme::selection_glow(&row_painter, rect, 18.0, t, time);
-            }
-            match self.thumbnails.get(&ctx, item) {
-                Some(texture) => {
-                    let uv = theme::cover_uv(texture.resolution_vec2(), rect.size());
-                    row_painter.rect_filled(rect, 18, theme::surface());
-                    egui::Image::new((texture.id(), rect.size()))
-                        .uv(uv)
-                        .corner_radius(18)
-                        .paint_at(ui, rect);
-                }
-                None => {
-                    let placeholder_title = clean_display_title(&item.title, &item.system);
-                    paint_placeholder(&row_painter, rect, &placeholder_title, palette);
-                }
-            }
-            if !is_selected {
-                row_painter.rect_filled(rect, 18, Color32::from_black_alpha(70));
-            }
-            if is_selected {
-                theme::selection_ring(&row_painter, rect, 18.0, t, time);
+            let face = match self.thumbnails.get(&ctx, &item) {
+                Some(texture) => Face::Cover(texture.id()),
+                None => Face::Title(&title, theme::palette(system)),
+            };
+            let near = t.max(if response.hovered() { 0.5 } else { 0.0 });
+            scene::row_box(&painter, rect, face, light, near);
+            if t > 0.05 {
+                let line = Rect::from_min_size(
+                    rect.left_bottom() + Vec2::new(0.0, 8.0),
+                    Vec2::new(rect.width(), 3.0),
+                );
+                painter.rect_filled(line, 1, light.gamma_multiply(t));
             }
         }
 
-        // Barra de acción inferior (sin rutas de sistema de archivos).
-        let bar_y = row_top + card + 44.0;
+        // De abajo arriba: acciones, detalles y título.
+        let bar_y = row_bottom - ROW_SELECTED - 86.0;
+        let column = COLUMN.min(area.width() * 0.44);
+        let title = self.game_title(&game);
+        let title_bottom = bar_y - 66.0;
+        let room = (title_bottom - area.top()).max(40.0);
+        let max_size = (room / 2.6).clamp(32.0, 92.0);
+        let size = scene::fitting_size(&painter, &title, poster, column, 2, max_size, 32.0);
+        let galley = painter.layout(title, poster(size), theme::text(), column);
+        painter.galley(
+            Pos2::new(area.left() + MARGIN, title_bottom - galley.size().y),
+            galley,
+            theme::text(),
+        );
+
         let installed = self.is_installed(system);
         let (has_auto_state, has_srm) = self.cached_game_save_status(system, &game);
         let mut launch_fresh = false;
-
         let play = Rect::from_min_size(
-            Pos2::new(area.left() + margin, bar_y),
-            Vec2::new(210.0, 56.0),
+            Pos2::new(area.left() + MARGIN, bar_y),
+            Vec2::new(if installed { 176.0 } else { 220.0 }, 56.0),
         );
         let label = if !installed {
             "Instalar y jugar"
@@ -878,12 +828,14 @@ impl App {
         } else {
             "Jugar"
         };
-        if theme::slanted_button(
+        let play_focused = bottom_focus == Some(BottomAction::PlayOrInstall);
+        if theme::light_button(
             ui,
             play,
             label,
             egui::Id::unique("play"),
-            bottom_focus == Some(BottomAction::PlayOrInstall),
+            light,
+            play_focused,
             self.session.is_none(),
         )
         .clicked()
@@ -892,12 +844,11 @@ impl App {
             to_launch = Some(game.clone());
         }
 
-        let mut info_x = play.right() + 26.0;
-        if installed && has_auto_state && self.session.is_none() {
-            let fresh_rect = Rect::from_min_size(
-                Pos2::new(play.right() + 14.0, bar_y + 9.0),
-                Vec2::new(144.0, 38.0),
-            );
+        let mut next_x = play.right() + 14.0;
+        let confirming = self.system_view.confirm_delete == Some(game.id);
+        if installed && has_auto_state && !confirming && self.session.is_none() {
+            let fresh_rect =
+                Rect::from_min_size(Pos2::new(next_x, bar_y + 9.0), Vec2::new(136.0, 38.0));
             if header_pill(
                 ui,
                 &painter,
@@ -910,84 +861,70 @@ impl App {
             {
                 launch_fresh = true;
             }
-            info_x = fresh_rect.right() + 22.0;
+            next_x = fresh_rect.right() + 10.0;
         }
 
-        // Botones de gestión/eliminación a la derecha de la barra.
-        let right_x = area.right() - margin;
         let mut to_delete = false;
-        let actions_left = if self.system_view.confirm_delete == Some(game.id) {
-            let cancel_rect = Rect::from_min_size(
-                Pos2::new(right_x - 104.0, bar_y + 9.0),
-                Vec2::new(104.0, 38.0),
+        if self.system_view.confirm_delete == Some(game.id) {
+            let confirm =
+                Rect::from_min_size(Pos2::new(next_x, bar_y + 9.0), Vec2::new(142.0, 38.0));
+            let focused = bottom_focus == Some(BottomAction::ConfirmDelete);
+            to_delete = action_pill(
+                ui,
+                &painter,
+                confirm,
+                "Sí, eliminarlo",
+                true,
+                focused,
+                egui::Id::unique("sys-del-confirm"),
+            ) || run_bottom == Some(BottomAction::ConfirmDelete);
+            let cancel = Rect::from_min_size(
+                Pos2::new(confirm.right() + 10.0, bar_y + 9.0),
+                Vec2::new(96.0, 38.0),
             );
+            let focused = bottom_focus == Some(BottomAction::CancelDelete);
             if action_pill(
                 ui,
                 &painter,
-                cancel_rect,
+                cancel,
                 "Cancelar",
                 false,
-                bottom_focus == Some(BottomAction::CancelDelete),
+                focused,
                 egui::Id::unique("sys-del-cancel"),
             ) || run_bottom == Some(BottomAction::CancelDelete)
             {
                 self.system_view.confirm_delete = None;
                 self.system_view.focus = SystemFocus::Games;
             }
-            let confirm_rect = Rect::from_min_size(
-                Pos2::new(cancel_rect.left() - 134.0, bar_y + 9.0),
-                Vec2::new(124.0, 38.0),
-            );
-            if action_pill(
-                ui,
-                &painter,
-                confirm_rect,
-                "Confirmar",
-                true,
-                bottom_focus == Some(BottomAction::ConfirmDelete),
-                egui::Id::unique("sys-del-confirm"),
-            ) || run_bottom == Some(BottomAction::ConfirmDelete)
-            {
-                to_delete = true;
-            }
-            painter.text(
-                Pos2::new(confirm_rect.left() - 14.0, bar_y + 28.0),
-                Align2::RIGHT_CENTER,
-                "¿Eliminar este juego?",
-                font(14.0),
-                theme::DANGER,
-            );
-            confirm_rect.left() - 180.0
         } else {
-            let del_rect = Rect::from_min_size(
-                Pos2::new(right_x - 122.0, bar_y + 9.0),
-                Vec2::new(122.0, 38.0),
-            );
+            let delete = Rect::from_min_size(Pos2::new(next_x, bar_y + 9.0), Vec2::new(98.0, 38.0));
+            let focused = bottom_focus == Some(BottomAction::StartDelete);
             if action_pill(
                 ui,
                 &painter,
-                del_rect,
+                delete,
                 "Eliminar",
                 false,
-                bottom_focus == Some(BottomAction::StartDelete),
+                focused,
                 egui::Id::unique("sys-del-btn"),
             ) || run_bottom == Some(BottomAction::StartDelete)
             {
                 self.system_view.confirm_delete = Some(game.id);
             }
-            del_rect.left() - 24.0
-        };
+        }
 
         // Metadatos limpios estilo consola (formato + motor/compatibilidad + tamaño, cero rutas).
-        let avail_info = (actions_left - info_x).max(80.0);
+        let palette = theme::palette(system);
+        let info_x = area.left() + MARGIN;
+        let info_y = bar_y - 62.0;
+        let info_right = info_x + column;
         let fmt_badge = game_format_label(&game.path);
         let badge_w = (fmt_badge.len() as f32 * 8.5 + 20.0).max(46.0);
-        let badge_rect =
-            Rect::from_min_size(Pos2::new(info_x, bar_y + 5.0), Vec2::new(badge_w, 24.0));
-        painter.rect_filled(badge_rect, 8, palette.top.gamma_multiply(0.22));
+        let badge_rect = Rect::from_min_size(Pos2::new(info_x, info_y), Vec2::new(badge_w, 24.0));
+        painter.rect_filled(badge_rect, theme::CORNER, palette.top.gamma_multiply(0.22));
         painter.rect_stroke(
             badge_rect,
-            8,
+            theme::CORNER,
             Stroke::new(1.0, palette.top.gamma_multiply(0.65)),
             egui::StrokeKind::Inside,
         );
@@ -1013,8 +950,7 @@ impl App {
                 format!("Motor: {}", preferred.label())
             };
             let eng_w = (eng_label.len() as f32 * 7.2 + 22.0).clamp(112.0, 210.0);
-            let eng_rect =
-                Rect::from_min_size(Pos2::new(meta_x, bar_y + 5.0), Vec2::new(eng_w, 24.0));
+            let eng_rect = Rect::from_min_size(Pos2::new(meta_x, info_y), Vec2::new(eng_w, 24.0));
             let eng_resp = ui.interact(
                 eng_rect,
                 egui::Id::unique(("arcade-eng-pill", game.id)),
@@ -1026,12 +962,12 @@ impl App {
             let eng_focused = bottom_focus == Some(BottomAction::CycleArcadeEngine);
             painter.rect_filled(
                 eng_rect,
-                8,
+                theme::CORNER,
                 theme::lerp_color(theme::surface(), theme::surface_hi(), eng_hover),
             );
             painter.rect_stroke(
                 eng_rect,
-                8,
+                theme::CORNER,
                 Stroke::new(
                     if eng_focused { 2.0 } else { 1.0 },
                     if eng_focused {
@@ -1068,12 +1004,11 @@ impl App {
                     CompatTier::Unknown => (compat.tier.label_es(), theme::muted()),
                 };
                 let cw = (c_label.len() as f32 * 7.5 + 18.0).max(74.0);
-                let crect =
-                    Rect::from_min_size(Pos2::new(meta_x, bar_y + 5.0), Vec2::new(cw, 24.0));
-                painter.rect_filled(crect, 8, c_col.gamma_multiply(0.18));
+                let crect = Rect::from_min_size(Pos2::new(meta_x, info_y), Vec2::new(cw, 24.0));
+                painter.rect_filled(crect, theme::CORNER, c_col.gamma_multiply(0.18));
                 painter.rect_stroke(
                     crect,
-                    8,
+                    theme::CORNER,
                     Stroke::new(1.0, c_col.gamma_multiply(0.65)),
                     egui::StrokeKind::Inside,
                 );
@@ -1094,9 +1029,9 @@ impl App {
             Some(serial) if !serial.is_empty() && matches!(system, System::Ps3 | System::Ps4) => {
                 format!("{size_str}  ·  {serial}")
             }
-            _ => format!("{size_str}  ·  {}", system_title(system)),
+            _ => size_str,
         };
-        let rem_w = (actions_left - meta_x).max(40.0);
+        let rem_w = (info_right - meta_x).max(40.0);
         let summary = theme::elide(&painter, &right_meta, &font(15.0), rem_w);
         painter.text(
             Pos2::new(meta_x, badge_rect.center().y),
@@ -1138,9 +1073,9 @@ impl App {
                 theme::muted(),
             )
         };
-        let sub = theme::elide(&painter, &sub_text, &font(13.0), avail_info);
+        let sub = theme::elide(&painter, &sub_text, &font(13.0), column);
         painter.text(
-            Pos2::new(info_x, bar_y + 41.0),
+            Pos2::new(info_x, info_y + 40.0),
             Align2::LEFT_CENTER,
             sub,
             font(13.0),
@@ -1178,7 +1113,7 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn header_pill(
+pub(super) fn header_pill(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     rect: Rect,
@@ -1187,34 +1122,8 @@ fn header_pill(
     focused: bool,
     id: egui::Id,
 ) -> bool {
-    let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    painter.rect_filled(
-        rect,
-        19,
-        theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
-    );
-    let border = if focused {
-        Stroke::new(2.0, theme::accent())
-    } else if accent_border {
-        Stroke::new(1.0, theme::accent().gamma_multiply(0.65))
-    } else {
-        Stroke::new(
-            1.0,
-            theme::lerp_color(theme::line(), theme::accent(), 0.5 * hover),
-        )
-    };
-    painter.rect_stroke(rect, 19, border, egui::StrokeKind::Inside);
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        font(14.0),
-        theme::text(),
-    );
-    resp.clicked()
+    let _ = (painter, accent_border);
+    theme::flat_button(ui, rect, label, theme::Look::Plain, false, focused, id).clicked()
 }
 
 fn action_pill(
@@ -1226,50 +1135,13 @@ fn action_pill(
     focused: bool,
     id: egui::Id,
 ) -> bool {
-    let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    if danger_solid {
-        let fill = theme::lerp_color(theme::DANGER, Color32::WHITE, 0.12 * hover);
-        painter.rect_filled(rect, 19, fill);
-        if focused {
-            painter.rect_stroke(
-                rect.expand(2.5),
-                21,
-                Stroke::new(2.0, theme::accent()),
-                egui::StrokeKind::Outside,
-            );
-        }
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font(14.0),
-            Color32::WHITE,
-        );
+    let _ = painter;
+    let look = if danger_solid {
+        theme::Look::Danger
     } else {
-        let fill = theme::lerp_color(theme::surface(), theme::surface_hi(), hover);
-        painter.rect_filled(rect, 19, fill);
-        let stroke = if focused {
-            Stroke::new(2.0, theme::accent())
-        } else {
-            Stroke::new(
-                1.0,
-                theme::lerp_color(theme::line(), theme::DANGER, 0.55 * hover),
-            )
-        };
-        painter.rect_stroke(rect, 19, stroke, egui::StrokeKind::Inside);
-        let text_col = theme::lerp_color(theme::muted(), theme::text(), hover);
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font(14.0),
-            text_col,
-        );
-    }
-    resp.clicked()
+        theme::Look::Plain
+    };
+    theme::flat_button(ui, rect, label, look, false, focused, id).clicked()
 }
 
 fn vault_progress_card(
@@ -1279,10 +1151,10 @@ fn vault_progress_card(
     fraction: Option<f32>,
     time: f64,
 ) -> f32 {
-    painter.rect_filled(rect, 18, theme::surface());
+    painter.rect_filled(rect, theme::CORNER, theme::surface());
     painter.rect_stroke(
         rect,
-        18,
+        theme::CORNER,
         Stroke::new(1.0, theme::accent().gamma_multiply(0.45)),
         egui::StrokeKind::Inside,
     );
@@ -1303,56 +1175,6 @@ fn vault_progress_card(
     rect.bottom()
 }
 
-fn paint_placeholder(painter: &egui::Painter, rect: Rect, title: &str, palette: theme::Palette) {
-    let hash = title.bytes().fold(0x811c_9dc5u32, |h, b| {
-        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-    });
-    let hue = egui::ecolor::Hsva::new((hash % 360) as f32 / 360.0, 0.55, 0.85, 1.0);
-    let accent = Color32::from(hue);
-    let top = theme::lerp_color(
-        theme::lerp_color(palette.top, accent, 0.35),
-        Color32::BLACK,
-        0.2,
-    );
-    let bottom = theme::lerp_color(
-        theme::lerp_color(palette.bottom, accent, 0.2),
-        Color32::BLACK,
-        0.45,
-    );
-    theme::gradient_rect(painter, rect, 18.0, top, bottom);
-    let deco = painter.with_clip_rect(rect.shrink(1.0));
-    let initial: String = title
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
-    deco.text(
-        rect.left_top() + Vec2::new(14.0, 2.0),
-        Align2::LEFT_TOP,
-        initial,
-        display(rect.height() * 0.55),
-        Color32::WHITE.gamma_multiply(0.10),
-    );
-    deco.circle_stroke(
-        Pos2::new(rect.right() - 12.0, rect.top() + 16.0),
-        rect.width() * 0.32,
-        Stroke::new(12.0, Color32::WHITE.gamma_multiply(0.05)),
-    );
-    let size = (rect.width() * 0.11).clamp(15.0, 26.0);
-    let galley = painter.layout(
-        title.to_owned(),
-        display(size),
-        palette.ink,
-        rect.width() - 36.0,
-    );
-    let top = rect.bottom() - 20.0 - galley.size().y;
-    painter.galley(
-        Pos2::new(rect.left() + 18.0, top.max(rect.top() + 18.0)),
-        galley,
-        palette.ink,
-    );
-}
-
 fn note_card(painter: &egui::Painter, rect: Rect, text: &str) -> f32 {
     let galley = painter.layout(
         text.to_owned(),
@@ -1362,17 +1184,7 @@ fn note_card(painter: &egui::Painter, rect: Rect, text: &str) -> f32 {
     );
     let height = galley.size().y + 32.0;
     let card = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
-    painter.rect_filled(card, 16, theme::surface());
-    painter.rect_filled(
-        Rect::from_min_size(card.min, Vec2::new(4.0, height)),
-        egui::CornerRadius {
-            nw: 16,
-            sw: 16,
-            ne: 0,
-            se: 0,
-        },
-        theme::WARN,
-    );
+    painter.rect_filled(card, theme::CORNER, theme::surface());
     let icon = Pos2::new(card.left() + 32.0, card.top() + 26.0);
     painter.circle_stroke(icon, 10.0, Stroke::new(1.8, theme::WARN));
     painter.text(icon, Align2::CENTER_CENTER, "i", font(13.0), theme::WARN);

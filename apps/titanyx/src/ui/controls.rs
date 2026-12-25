@@ -329,7 +329,7 @@ impl App {
                 let (row, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
                 let painter = ui.painter().clone();
-                painter.rect_filled(row, 12, theme::bg().gamma_multiply(0.65));
+                painter.rect_filled(row, theme::CORNER, theme::bg().gamma_multiply(0.65));
                 painter.text(
                     Pos2::new(row.left() + 16.0, row.center().y),
                     Align2::LEFT_CENTER,
@@ -353,7 +353,7 @@ impl App {
                             .animate_bool_with_time(response.id, response.hovered(), 0.12);
                     painter.rect_filled(
                         cell,
-                        10,
+                        theme::CORNER,
                         theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
                     );
                     let (text, ink, border) = if waiting {
@@ -387,7 +387,7 @@ impl App {
                     };
                     painter.rect_stroke(
                         cell,
-                        10,
+                        theme::CORNER,
                         Stroke::new(1.0, border),
                         egui::StrokeKind::Inside,
                     );

@@ -1,589 +1,367 @@
-//! Selector de consolas en «escenario»: fondo aurora teñido con la consola
-//! elegida, la tarjeta central sobre un marco con chaflanes y un pedestal,
-//! las vecinas en carrusel 3D (escala, desvanecido y profundidad), la ficha
-//! de la consola a la izquierda y un botón inclinado para entrar.
+//! Inicio: tu cuarto de noche. Cada cosa del cuarto lleva a un sitio (la tele
+//! sigue con el último juego, el estante abre la biblioteca…) y la cámara se
+//! acerca a lo que tocas. La tele muestra la portada de tu último juego.
 
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 use titanyx_launcher::System;
 
-use super::theme::{self, display, font};
+use super::scene::{self, Backdrop, ROOM_CAMERA};
+use super::settings::{SettingsFocus, SettingsTab};
+use super::theme;
 use crate::installs::InstallState;
 use crate::nav::Nav;
-use crate::{App, HomeFocus};
+use crate::{App, Screen};
 
-/// Tamaño de referencia de una tarjeta de sistema (las demás escalan).
-const TILE: f32 = 196.0;
-/// Tarjeta central del escenario.
-const STAGE_CARD: f32 = 236.0;
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Shortcut {
-    Update,
-    Library,
-    Plugins,
-    Settings,
-    Quit,
+/// Luz cálida de la tele y del botón principal.
+const LAMP: Color32 = Color32::from_rgb(0xFF, 0xC4, 0x6B);
+const CREAM: Color32 = Color32::from_rgb(0xFB, 0xF3, 0xE6);
+/// Lo que tarda la cámara en acercarse.
+const ZOOM_SECONDS: f64 = 0.42;
+/// Velocidad a la que se escribe el cuadro de texto.
+const LETTERS_PER_SECOND: f64 = 48.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Spot {
+    #[default]
+    Tv,
+    Shelf,
+    Cabinet,
+    Console,
+    Pad,
+    Lamp,
+    Posters,
+    Bed,
 }
 
-impl Shortcut {
+impl Spot {
+    const ALL: [Spot; 8] = [
+        Spot::Cabinet,
+        Spot::Posters,
+        Spot::Shelf,
+        Spot::Tv,
+        Spot::Lamp,
+        Spot::Console,
+        Spot::Bed,
+        Spot::Pad,
+    ];
+
     fn label(self) -> &'static str {
         match self {
-            Shortcut::Update => "Actualizar",
-            Shortcut::Library => "Biblioteca",
-            Shortcut::Plugins => "Plugins",
-            Shortcut::Settings => "Ajustes",
-            Shortcut::Quit => "Salir",
+            Spot::Tv => "Jugar",
+            Spot::Shelf => "Mis juegos",
+            Spot::Cabinet => "Arcade",
+            Spot::Console => "Consolas",
+            Spot::Pad => "Controles",
+            Spot::Lamp => "Ajustes",
+            Spot::Posters => "Plugins",
+            Spot::Bed => "Salir",
         }
     }
-}
 
-/// Fabricante, año y tipo (datos de referencia, sin marcas gráficas).
-pub fn system_facts(system: System) -> (&'static str, &'static str, &'static str) {
-    match system {
-        System::Arcade => ("RECREATIVAS", "1978", "Máquinas arcade"),
-        System::Nes => ("NINTENDO", "1983", "Sobremesa · 8 bits"),
-        System::Snes => ("NINTENDO", "1990", "Sobremesa · 16 bits"),
-        System::GameBoyAdvance => ("NINTENDO", "2001", "Portátil · 32 bits"),
-        System::Ps1 => ("SONY", "1994", "Sobremesa · 32 bits"),
-        System::Ps2 => ("SONY", "2000", "Sobremesa · 128 bits"),
-        System::GameCube => ("NINTENDO", "2001", "Sobremesa · 128 bits"),
-        System::Wii => ("NINTENDO", "2006", "Sobremesa · control por movimiento"),
-        System::Ps3 => ("SONY", "2006", "Sobremesa · alta definición"),
-        System::Ps4 => ("SONY", "2013", "Sobremesa · x86-64"),
+    /// Centro del objeto sobre el render, en unidades de su alto.
+    fn place(self) -> Vec2 {
+        match self {
+            Spot::Tv => Vec2::new(1.408, 0.403),
+            Spot::Shelf => Vec2::new(1.606, 0.484),
+            Spot::Cabinet => Vec2::new(1.156, 0.352),
+            Spot::Console => Vec2::new(1.335, 0.478),
+            Spot::Pad => Vec2::new(1.176, 0.645),
+            Spot::Lamp => Vec2::new(0.952, 0.500),
+            Spot::Posters => Vec2::new(1.380, 0.230),
+            Spot::Bed => Vec2::new(0.873, 0.598),
+        }
+    }
+
+    /// Su número en `cuarto-objetos.png`.
+    fn object(self) -> u8 {
+        match self {
+            Spot::Tv => 1,
+            Spot::Posters => 2,
+            Spot::Shelf => 3,
+            Spot::Cabinet => 4,
+            Spot::Lamp => 5,
+            Spot::Console => 6,
+            Spot::Pad => 7,
+            Spot::Bed => 8,
+        }
+    }
+
+    /// El objeto más cercano en esa dirección (flechas y mando).
+    fn toward(self, nav: Nav) -> Spot {
+        let from = self.place();
+        let score = |spot: Spot| {
+            let d = spot.place() - from;
+            let (along, across) = match nav {
+                Nav::Left => (-d.x, d.y),
+                Nav::Right => (d.x, d.y),
+                Nav::Up => (-d.y, d.x),
+                _ => (d.y, d.x),
+            };
+            (along > 0.04).then_some(along + across.abs() * 2.0)
+        };
+        Spot::ALL
+            .into_iter()
+            .filter(|&spot| spot != self)
+            .filter_map(|spot| score(spot).map(|s| (spot, s)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(self, |(spot, _)| spot)
     }
 }
 
 impl App {
     pub fn home_screen(&mut self, ui: &mut egui::Ui, navs: &[Nav]) {
-        let systems = System::ALL;
-        let shortcuts = self.visible_shortcuts();
-        for nav in navs {
-            match (self.home.focus, nav) {
-                (HomeFocus::Tiles, Nav::Left | Nav::PrevTab) => {
-                    self.home.selected = self.home.selected.saturating_sub(1);
+        let ctx = ui.ctx().clone();
+        let area = ui.max_rect();
+        let time = ui.input(|i| i.time);
+        let mut chosen = None;
+        for &nav in navs {
+            match nav {
+                Nav::Left | Nav::Right | Nav::Up | Nav::Down => {
+                    self.home.spot = self.home.spot.toward(nav)
                 }
-                (HomeFocus::Tiles, Nav::Right | Nav::NextTab) => {
-                    self.home.selected = (self.home.selected + 1).min(systems.len() - 1);
-                }
-                (HomeFocus::Tiles, Nav::Up) => self.home.focus = HomeFocus::Shortcut(0),
-                (HomeFocus::Tiles, Nav::Confirm) => {
-                    return self.open_system(systems[self.home.selected]);
-                }
-                (HomeFocus::Shortcut(i), Nav::Left) => {
-                    self.home.focus = HomeFocus::Shortcut(i.saturating_sub(1))
-                }
-                (HomeFocus::Shortcut(i), Nav::Right) => {
-                    self.home.focus =
-                        HomeFocus::Shortcut((i + 1).min(shortcuts.len().saturating_sub(1)));
-                }
-                (HomeFocus::Shortcut(_), Nav::Down | Nav::Back) => {
-                    self.home.focus = HomeFocus::Tiles
-                }
-                (HomeFocus::Shortcut(i), Nav::Confirm) => {
-                    if let Some(&sc) = shortcuts.get(i) {
-                        self.run_shortcut(sc);
-                    }
-                }
+                Nav::Confirm => chosen = Some(self.home.spot),
                 _ => {}
             }
         }
 
-        let area = ui.max_rect();
-        let time = ui.input(|i| i.time);
-        let system = systems[self.home.selected];
-        let palette = theme::palette(system);
-
-        // Fondo: el tinte sigue suavemente a la consola elegida.
-        let tint = animated_color(ui.ctx(), "home-tint", palette.top);
-        theme::aurora(ui.painter(), area, tint, time, 1.0);
-
-        self.status_chips(ui, area);
-        self.shortcuts(ui, area, time);
-
-        // Geometría del escenario.
-        let left_column = area.left() + 64.0;
-        let info_width = (area.width() * 0.30).clamp(300.0, 420.0);
-        let button_w = 236.0;
-        let stage_left = left_column + info_width;
-        let stage_right = area.right() - button_w - 72.0;
-        let stage_center = Pos2::new(
-            (stage_left + stage_right) / 2.0,
-            area.top() + area.height() * 0.47,
-        );
-
-        self.system_info(
-            ui,
-            Pos2::new(left_column, area.top() + 128.0),
-            info_width - 24.0,
-            system,
-        );
-        if let Some(open) = self.stage(
-            ui,
-            stage_center,
-            (stage_left - 40.0, stage_right + 40.0),
-            time,
-        ) {
-            return self.open_system(open);
-        }
-
-        // Botón de entrar, a la derecha del escenario.
-        let installed = self.is_installed(system);
-        let label = if installed {
-            "Empezar a jugar"
-        } else {
-            "Instalar y entrar"
-        };
-        let button = Rect::from_min_size(
-            Pos2::new(area.right() - button_w - 48.0, stage_center.y - 34.0),
-            Vec2::new(button_w, 68.0),
-        );
-        let focused = self.home.focus == HomeFocus::Tiles;
-        if theme::slanted_button(
-            ui,
-            button,
-            label,
-            egui::Id::unique("home-enter"),
-            focused,
-            true,
-        )
-        .clicked()
-        {
-            return self.open_system(system);
-        }
-    }
-
-    /// Carrusel 3D: devuelve el sistema a abrir si se pulsó la tarjeta central.
-    fn stage(
-        &mut self,
-        ui: &mut egui::Ui,
-        center: Pos2,
-        (min_x, max_x): (f32, f32),
-        time: f64,
-    ) -> Option<System> {
-        let systems = System::ALL;
-        let ctx = ui.ctx().clone();
-        let scroll = ctx.animate_value_with_time(
-            egui::Id::unique("stage-scroll"),
-            self.home.selected as f32,
-            0.28,
-        );
-        let painter = ui.painter().with_clip_rect(Rect::from_min_max(
-            Pos2::new(min_x, center.y - STAGE_CARD),
-            Pos2::new(max_x, center.y + STAGE_CARD),
-        ));
-
-        // Pedestal y haces de luz detrás de la tarjeta central.
-        let palette = theme::palette(systems[self.home.selected]);
-        let tint = animated_color(&ctx, "stage-tint", palette.top);
-        let pedestal_top = center.y + STAGE_CARD / 2.0 + 26.0;
-        for (dx, width) in [(-70.0f32, 46.0f32), (60.0, 34.0)] {
-            let beam = vec![
-                Pos2::new(center.x + dx - width, pedestal_top),
-                Pos2::new(center.x + dx + width, pedestal_top),
-                Pos2::new(
-                    center.x + dx * 0.4 + width * 0.3,
-                    center.y - STAGE_CARD * 0.9,
-                ),
-                Pos2::new(
-                    center.x + dx * 0.4 - width * 0.3,
-                    center.y - STAGE_CARD * 0.9,
-                ),
-            ];
-            painter.add(Shape::convex_polygon(
-                beam,
-                tint.gamma_multiply(0.07),
-                Stroke::NONE,
-            ));
-        }
-        let pedestal = vec![
-            Pos2::new(center.x - 150.0, pedestal_top),
-            Pos2::new(center.x + 150.0, pedestal_top),
-            Pos2::new(center.x + 205.0, pedestal_top + 34.0),
-            Pos2::new(center.x - 205.0, pedestal_top + 34.0),
-        ];
-        painter.add(Shape::convex_polygon(
-            pedestal.clone(),
-            Color32::from_black_alpha(110),
-            Stroke::NONE,
-        ));
-        painter.add(Shape::closed_line(
-            pedestal,
-            Stroke::new(1.0, tint.gamma_multiply(0.6)),
-        ));
-        let engine = engine_name(systems[self.home.selected]);
-        painter.text(
-            Pos2::new(center.x, pedestal_top + 17.0),
-            Align2::CENTER_CENTER,
-            engine,
-            font(13.0),
-            theme::muted(),
-        );
-
-        // Marco del escenario (chaflanes) con halo.
-        let frame = Rect::from_center_size(center, Vec2::splat(STAGE_CARD + 44.0));
-        let halo = egui::epaint::Shadow {
-            offset: [0, 0],
-            blur: 40,
-            spread: 4,
-            color: tint.gamma_multiply(0.35),
-        };
-        painter.add(halo.as_shape(frame, 24));
-        theme::chamfer_frame(
-            &painter,
-            frame,
-            26.0,
-            Color32::from_black_alpha(70),
-            Stroke::new(1.5, tint.gamma_multiply(0.9)),
-        );
-        theme::chamfer_frame(
-            &painter,
-            frame.expand(8.0),
-            30.0,
-            Color32::TRANSPARENT,
-            Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.12)),
-        );
-
-        // Tarjetas: de la más lejana a la central, para que la central quede encima.
-        let mut order: Vec<usize> = (0..systems.len()).collect();
-        order.sort_by(|a, b| {
-            let da = (*a as f32 - scroll).abs();
-            let db = (*b as f32 - scroll).abs();
-            db.total_cmp(&da)
+        // La cámara se acerca al objeto y, al llegar, se abre su pantalla.
+        let approach = self.home.zoom.map(|(spot, since)| {
+            ctx.request_repaint();
+            (spot, ((time - since) / ZOOM_SECONDS).clamp(0.0, 1.0) as f32)
         });
-        let mut open = None;
-        for index in order {
-            let d = index as f32 - scroll;
-            let distance = d.abs();
-            // Más allá de la vecina inmediata, la tarjeta se desvanece del todo.
-            let opacity =
-                (1.0 - 0.15 * distance.min(1.0) - 1.8 * (distance - 1.0).max(0.0)).clamp(0.0, 1.0);
-            if opacity <= 0.01 {
-                continue;
-            }
-            let near = distance.min(1.0);
-            let far = (distance - 1.0).max(0.0);
-            let x = center.x + d.signum() * (near * 196.0 + far * 90.0);
-            let scale = (1.0 - 0.30 * near - 0.12 * far).max(0.35);
-            let size = STAGE_CARD * scale;
-            let rect =
-                Rect::from_center_size(Pos2::new(x, center.y + near * 16.0), Vec2::splat(size));
-
-            let mut card_painter = painter.clone();
-            card_painter.set_opacity(opacity);
-            theme::soft_shadow(&card_painter, rect, 26, 0.8);
-            let response = ui.interact(
-                rect,
-                egui::Id::unique(("stage-card", index)),
-                Sense::click(),
-            );
-            let hover = ctx.animate_bool_with_time(response.id, response.hovered(), 0.12);
-            self.paint_system_tile(&card_painter, rect, systems[index], hover);
-            // Las vecinas quedan en penumbra.
-            let shade = (near * 0.45 + far * 0.15).min(0.7);
-            if shade > 0.01 {
-                card_painter.rect_filled(
-                    rect,
-                    (30.0 * scale) as u8,
-                    Color32::from_black_alpha((255.0 * shade) as u8),
-                );
-            }
-            if index == self.home.selected && self.home.focus == HomeFocus::Tiles {
-                theme::selection_ring(&card_painter, rect, 30.0 * scale, 1.0 - near, time);
-            }
-            if response.clicked() {
-                if index == self.home.selected {
-                    open = Some(systems[index]);
-                } else {
-                    self.home.selected = index;
-                }
-                self.home.focus = HomeFocus::Tiles;
-            }
-        }
-
-        // Posición en la lista.
-        let dots_y = pedestal_top + 56.0;
-        let count = systems.len() as f32;
-        for i in 0..systems.len() {
-            let x = center.x + (i as f32 - (count - 1.0) / 2.0) * 16.0;
-            let active = i == self.home.selected;
-            let radius = if active { 4.5 } else { 3.0 };
-            ui.painter().circle_filled(
-                Pos2::new(x, dots_y),
-                radius,
-                if active {
-                    theme::text()
-                } else {
-                    theme::muted().gamma_multiply(0.6)
-                },
-            );
-        }
-        open
-    }
-
-    /// Ficha a la izquierda: fabricante y año, nombre grande, tipo y estado.
-    fn system_info(&self, ui: &mut egui::Ui, origin: Pos2, width: f32, system: System) {
-        let painter = ui.painter();
-        let (maker, year, kind) = system_facts(system);
-        painter.text(
-            origin,
-            Align2::LEFT_TOP,
-            format!("{maker}  ·  {year}"),
-            display(15.0),
-            theme::accent(),
-        );
-
-        // Nombre en grande; se reduce si no cabe en la columna.
-        let title = system_title(system);
-        let mut size = 60.0;
-        while size > 30.0
-            && painter
-                .layout_no_wrap(title.to_owned(), display(size), theme::text())
-                .size()
-                .x
-                > width
+        if let Some((spot, progress)) = approach
+            && progress >= 1.0
         {
-            size -= 2.0;
+            self.home.zoom = None;
+            return self.run_spot(spot);
         }
-        painter.text(
-            origin + Vec2::new(-2.0, 26.0),
-            Align2::LEFT_TOP,
-            title,
-            display(size),
-            theme::text(),
-        );
-        painter.text(
-            origin + Vec2::new(0.0, 104.0),
-            Align2::LEFT_TOP,
-            kind,
-            font(16.0),
-            theme::muted(),
-        );
-
-        // Cifras: juegos y motor.
-        let stats_y = origin.y + 150.0;
-        let games = self.count(system);
-        painter.text(
-            Pos2::new(origin.x, stats_y),
-            Align2::LEFT_TOP,
-            games.to_string(),
-            display(40.0),
-            theme::text(),
-        );
-        painter.text(
-            Pos2::new(origin.x, stats_y + 46.0),
-            Align2::LEFT_TOP,
-            if games == 1 { "juego" } else { "juegos" },
-            font(13.0),
-            theme::muted(),
-        );
-        let engine_x = origin.x + 120.0;
-        painter.line_segment(
-            [
-                Pos2::new(engine_x - 22.0, stats_y + 6.0),
-                Pos2::new(engine_x - 22.0, stats_y + 60.0),
-            ],
-            Stroke::new(1.0, theme::line()),
-        );
-        let engine = engine_short_name(system);
-        let engine = theme::elide(painter, engine, &display(26.0), width - 130.0);
-        painter.text(
-            Pos2::new(engine_x, stats_y + 8.0),
-            Align2::LEFT_TOP,
-            engine,
-            display(26.0),
-            theme::text(),
-        );
-        painter.text(
-            Pos2::new(engine_x, stats_y + 46.0),
-            Align2::LEFT_TOP,
-            "motor nativo",
-            font(13.0),
-            theme::muted(),
-        );
-
-        let (status, color) = self.system_status_line(system);
-        let galley = painter.layout(status, font(14.0), color, width);
-        painter.galley(Pos2::new(origin.x, stats_y + 86.0), galley, color);
-    }
-
-    /// Chips de estado arriba a la izquierda (mando, biblioteca).
-    fn status_chips(&self, ui: &mut egui::Ui, area: Rect) {
-        let painter = ui.painter();
-        let y = area.top() + 40.0;
-        let pads = self.gamepad.connected();
-        let pad_label = match pads {
-            0 => "Teclado".to_owned(),
-            1 => "1 mando".to_owned(),
-            n => format!("{n} mandos"),
-        };
-        let first = theme::chip(
-            painter,
-            Pos2::new(area.left() + 64.0, y),
-            &pad_label,
-            |p, c, color| {
-                // Mando: cuerpo redondeado + cruceta.
-                p.rect_stroke(
-                    Rect::from_center_size(c, Vec2::new(16.0, 10.0)),
-                    5,
-                    Stroke::new(1.5, color),
-                    egui::StrokeKind::Middle,
-                );
-                p.line_segment(
-                    [c + Vec2::new(-5.0, 0.0), c + Vec2::new(-1.0, 0.0)],
-                    Stroke::new(1.5, color),
-                );
-                p.line_segment(
-                    [c + Vec2::new(-3.0, -2.0), c + Vec2::new(-3.0, 2.0)],
-                    Stroke::new(1.5, color),
-                );
-                p.circle_filled(c + Vec2::new(4.0, 0.0), 1.4, color);
-            },
-        );
-        let total = self.total_games();
-        theme::chip(
-            painter,
-            Pos2::new(first.right() + 10.0, y),
-            &format!("{total} en la biblioteca"),
-            |p, c, color| {
-                for i in 0..3 {
-                    let x = c.x - 5.0 + i as f32 * 4.0;
-                    p.line_segment(
-                        [Pos2::new(x, c.y - 5.0), Pos2::new(x, c.y + 5.0)],
-                        Stroke::new(2.0, color),
-                    );
-                }
-            },
-        );
-    }
-
-    fn visible_shortcuts(&self) -> Vec<Shortcut> {
-        let mut out = Vec::with_capacity(5);
-        if matches!(
-            self.updater.state(),
-            crate::updater::UpdateState::Available(_)
-        ) {
-            out.push(Shortcut::Update);
+        let mut image = scene::fit(self.window);
+        if let Some((spot, progress)) = approach {
+            let eased = progress * progress * (3.0 - 2.0 * progress);
+            let object = image.min + spot.place() * image.height();
+            let zoom = 1.0 + 1.1 * eased;
+            let target = object + (area.center() - object) * eased;
+            image = Rect::from_min_size(target + (image.min - object) * zoom, image.size() * zoom);
         }
-        out.extend_from_slice(&[
-            Shortcut::Library,
-            Shortcut::Plugins,
-            Shortcut::Settings,
-            Shortcut::Quit,
-        ]);
-        out
-    }
 
-    fn run_shortcut(&mut self, shortcut: Shortcut) {
-        match shortcut {
-            Shortcut::Update => {
-                self.updater.start_download_and_install();
-                self.status = "Descargando actualización de Titanyx…".to_owned();
+        let painter = ui.painter().with_clip_rect(self.window);
+        painter.rect_filled(self.window, 0, Color32::from_rgb(0x06, 0x05, 0x0C));
+        if let Some(texture) = self.scenes.get(&ctx, Backdrop::Room) {
+            scene::image(&painter, image, texture, Color32::WHITE);
+            self.paint_tv(&painter, image, time);
+            // La luz de la tele parpadea muy despacio (~12 imágenes por segundo).
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
+        if let Some((_, progress)) = approach {
+            painter.rect_filled(
+                self.window,
+                0,
+                Color32::from_black_alpha((170.0 * progress.powi(2)) as u8),
+            );
+            return;
+        }
+
+        self.home_welcome(ui, area);
+
+        // El ratón señala el objeto por su silueta exacta.
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let room = ui.interact(area, egui::Id::unique("cuarto"), Sense::click());
+        let map = self.room_map.get_or_insert_with(scene::RoomMap::load);
+        let under = pointer
+            .filter(|_| room.hovered())
+            .and_then(|p| map.object_at((p - image.min) / image.size()))
+            .and_then(|object| Spot::ALL.into_iter().find(|s| s.object() == object));
+        if let Some(spot) = under {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            if ctx.input(|i| i.pointer.is_moving()) {
+                self.home.spot = spot;
             }
-            Shortcut::Library => self.open_library(),
-            Shortcut::Plugins => {
+            if room.clicked() {
+                self.home.spot = spot;
+                chosen = Some(spot);
+            }
+        }
+
+        let spot = self.home.spot;
+        if self.home.speaking.is_none_or(|(s, _)| s != spot) {
+            self.home.speaking = Some((spot, time));
+        }
+        let since = self.home.speaking.map_or(time, |(_, since)| since);
+        if self
+            .home
+            .highlight
+            .as_ref()
+            .is_none_or(|(s, ..)| *s != spot)
+            && let Some((light, place)) = map.highlight(spot.object())
+        {
+            let texture = ctx.load_texture("silueta", light, egui::TextureOptions::LINEAR);
+            self.home.highlight = Some((spot, texture, place));
+        }
+        if let Some((_, texture, place)) = &self.home.highlight {
+            let at = |p: Pos2| image.min + p.to_vec2() * image.size();
+            let rect = Rect::from_min_max(at(place.min), at(place.max));
+            let breath = 0.88 + 0.12 * (time * 3.0).sin() as f32;
+            let light = scene::additive(LAMP, breath);
+            scene::image(&painter, rect, texture.id(), light);
+            let typed = ((time - since) * LETTERS_PER_SECOND) as usize;
+            let (title, body) = (spot.label(), self.spot_text(spot));
+            if typed < title.chars().count() + body.chars().count() {
+                ctx.request_repaint();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            // Se descuenta el halo para salir del borde del objeto.
+            let object = rect.shrink(26.0 * image.height() / 800.0);
+            scene::speech(&painter, area, object, title, &body, typed, LAMP);
+        }
+        if let Some(spot) = chosen {
+            self.home.zoom = Some((spot, time));
+            ctx.request_repaint();
+        }
+    }
+
+    /// Portada del último juego en la tele, con el resplandor sobre el suelo.
+    fn paint_tv(&mut self, painter: &egui::Painter, image: Rect, time: f64) {
+        let corner =
+            |u: f32, v: f32| ROOM_CAMERA.project(image, [-1.36 + 2.72 * u, 3.33, 2.51 - 1.54 * v]);
+        let mut light = Color32::from_rgb(0xFF, 0x8C, 0x50);
+        if let Some(path) = self.recent.as_ref().and_then(|g| g.boxart.clone())
+            && let Some(art) = self.cover_art.get(painter.ctx(), &path)
+        {
+            light = art.lights[0];
+            painter.add(scene::warped(None, Rect::ZERO, corner, |_| Color32::BLACK));
+            let screen = Vec2::new(2.72, 1.54);
+            let uv = theme::cover_uv(art.glow.resolution_vec2(), screen);
+            painter.add(scene::warped(Some(art.glow.id()), uv, corner, |_| {
+                Color32::from_gray(150)
+            }));
+            // La portada entera, centrada en la pantalla.
+            let cover = art.cover.resolution_vec2();
+            let width = (cover.x / cover.y * screen.y / screen.x).min(1.0);
+            let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            let centered = |u: f32, v: f32| corner(0.5 + (u - 0.5) * width, v);
+            painter.add(scene::warped(Some(art.cover.id()), whole, centered, |_| {
+                Color32::from_gray(235)
+            }));
+        }
+        let t = time as f32;
+        let flicker = 0.17 + 0.05 * (t * 1.7).sin() * (t * 0.9 + 1.0).sin();
+        let floor = image.min + Vec2::new(1.30, 0.60) * image.height();
+        scene::glow(
+            painter,
+            floor,
+            Vec2::new(0.34, 0.24) * image.height(),
+            light,
+            flicker,
+        );
+    }
+
+    /// Lo que dice el cuadro de texto de cada objeto.
+    fn spot_text(&self, spot: Spot) -> String {
+        let plural = |n: u32| {
+            if n == 1 {
+                "1 juego".to_owned()
+            } else {
+                format!("{n} juegos")
+            }
+        };
+        match spot {
+            Spot::Tv => match &self.recent {
+                Some(game) => format!("Te quedaste en {}. ¿Seguimos?", self.game_title(game)),
+                None if self.total_games() > 0 => "Elige un juego y empezamos.".to_owned(),
+                None => "Todavía no hay juegos. Carga el primero desde la consola.".to_owned(),
+            },
+            Spot::Shelf => match self.total_games() {
+                0 => "El estante está vacío. Aquí irán tus juegos.".to_owned(),
+                n => format!("Tienes {} en el estante.", plural(n)),
+            },
+            Spot::Cabinet => match self.count(System::Arcade) {
+                0 => "La recreativa espera su primer juego.".to_owned(),
+                n => format!("{}. Y sin gastar monedas.", plural(n)),
+            },
+            Spot::Console => format!("Elige entre {} consolas.", System::ALL.len()),
+            Spot::Pad => match self.gamepad.connected() {
+                0 => "Cambia las teclas o conecta un mando.".to_owned(),
+                1 => "Hay un mando conectado. Cambia sus botones.".to_owned(),
+                n => format!("Hay {n} mandos conectados. Cambia sus botones."),
+            },
+            Spot::Lamp => "Imagen, sonido y partidas guardadas.".to_owned(),
+            Spot::Posters => "Añade temas y catálogos de juegos.".to_owned(),
+            Spot::Bed => "Apagar Titanyx y a dormir.".to_owned(),
+        }
+    }
+
+    /// Fondo de los menús: el cuarto, muy cerca del objeto que los abrió.
+    pub fn room_backdrop(&mut self, ui: &mut egui::Ui, spot: Spot) {
+        let window = self.window;
+        let painter = ui.painter().with_clip_rect(window);
+        painter.rect_filled(window, 0, theme::bg());
+        let base = scene::fit(window);
+        let zoom = 2.3;
+        let object = spot.place() * base.height() * zoom;
+        let target = window.min + window.size() * Vec2::new(0.74, 0.46);
+        let image = Rect::from_min_size(target - object, base.size() * zoom);
+        if let Some(texture) = self.scenes.get(ui.ctx(), Backdrop::Room) {
+            scene::image(&painter, image, texture, Color32::from_gray(150));
+        }
+        let shade = theme::bg();
+        painter.rect_filled(window, 0, shade.gamma_multiply(0.66));
+        scene::horizontal_fade(
+            &painter,
+            window,
+            shade.gamma_multiply(0.75),
+            Color32::TRANSPARENT,
+        );
+    }
+
+    fn home_welcome(&self, ui: &mut egui::Ui, area: Rect) {
+        let painter = ui.painter();
+        let left = area.left() + 56.0;
+        let width = (area.width() * 0.17).clamp(150.0, 380.0);
+        let title = "¿Qué jugamos hoy?";
+        let size = scene::fitting_size(painter, title, theme::poster, width, 3, 84.0, 36.0);
+        let height = painter
+            .layout(title.to_owned(), theme::poster(size), CREAM, width)
+            .size()
+            .y;
+        let origin = Vec2::new(left, area.bottom() - 76.0 - height);
+        scene::warped_text(painter, title, theme::poster(size), CREAM, width, |p| {
+            p + origin
+        });
+    }
+
+    fn run_spot(&mut self, spot: Spot) {
+        match spot {
+            Spot::Tv => match self.recent.clone() {
+                Some(game) => self.show_game(&game),
+                None if self.total_games() > 0 => self.open_library(),
+                None => self.screen = Screen::Consoles,
+            },
+            Spot::Shelf => self.open_library(),
+            Spot::Cabinet => {
+                self.home.selected = 0;
+                self.open_system(System::Arcade);
+            }
+            Spot::Console => self.screen = Screen::Consoles,
+            Spot::Pad => {
+                self.settings_view.tab = SettingsTab::Controls;
+                self.settings_view.focus = SettingsFocus::Tabs(2);
+                self.open_settings();
+            }
+            Spot::Lamp => {
+                self.settings_view.tab = SettingsTab::Video;
+                self.settings_view.focus = SettingsFocus::Tabs(0);
+                self.open_settings();
+            }
+            Spot::Posters => {
                 self.plugins_view = Default::default();
                 if !self.installed_local_plugins.is_empty() {
                     self.plugins_view.tab = crate::PluginsTab::Installed;
                 }
-                self.screen = crate::Screen::Plugins;
+                self.screen = Screen::Plugins;
                 self.plugins.refresh();
             }
-            Shortcut::Settings => self.open_settings(),
-            Shortcut::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-        }
-    }
-
-    fn paint_system_tile(&self, painter: &egui::Painter, rect: Rect, system: System, hover: f32) {
-        let palette = theme::palette(system);
-        let top = theme::lerp_color(palette.top, egui::Color32::WHITE, 0.08 * hover);
-        theme::gradient_rect(painter, rect, 30.0, top, palette.bottom);
-
-        // Círculos decorativos: recortados por el borde derecho, lejos de las
-        // esquinas redondeadas (el recorte es rectangular).
-        let deco = painter.with_clip_rect(rect.shrink(1.0));
-        let deco_center = Pos2::new(rect.right() - 10.0, rect.center().y + 6.0);
-        deco.circle_filled(
-            deco_center,
-            rect.width() * 0.26,
-            palette.ink.gamma_multiply(0.08),
-        );
-        deco.circle_stroke(
-            deco_center,
-            rect.width() * 0.35,
-            Stroke::new(10.0, palette.ink.gamma_multiply(0.06)),
-        );
-
-        let scale = rect.width() / TILE;
-        // El nombre corto se ajusta al ancho de la tarjeta («GameCube» es largo).
-        let mut label_size = 44.0 * scale;
-        let max_width = rect.width() - 40.0 * scale;
-        while label_size > 12.0
-            && painter
-                .layout_no_wrap(system.label().to_owned(), display(label_size), palette.ink)
-                .size()
-                .x
-                > max_width
-        {
-            label_size -= 1.0;
-        }
-        painter.text(
-            rect.left_bottom() + Vec2::new(20.0, -18.0) * scale,
-            Align2::LEFT_BOTTOM,
-            system.label(),
-            display(label_size),
-            palette.ink,
-        );
-        let count = self.count(system);
-        painter.text(
-            rect.left_top() + Vec2::new(20.0, 18.0) * scale,
-            Align2::LEFT_TOP,
-            match count {
-                0 => "Sin juegos".to_owned(),
-                1 => "1 juego".to_owned(),
-                n => format!("{n} juegos"),
-            },
-            font(14.0 * scale),
-            palette.ink.gamma_multiply(0.8),
-        );
-
-        // Indicador de estado: punto verde = listo; flecha = se instalará.
-        let badge = rect.right_top() + Vec2::new(-24.0, 24.0) * scale;
-        let installing = matches!(
-            self.installs.state(system.package()),
-            Some(InstallState::Queued | InstallState::Running(_))
-        );
-        if self.is_installed(system) {
-            painter.circle_filled(badge, 6.0 * scale, theme::accent());
-        } else {
-            painter.circle_filled(badge, 11.0 * scale, egui::Color32::from_black_alpha(80));
-            let stroke = Stroke::new(
-                1.8,
-                if installing {
-                    theme::accent()
-                } else {
-                    palette.ink
-                },
-            );
-            painter.line_segment(
-                [
-                    badge + Vec2::new(0.0, -5.0) * scale,
-                    badge + Vec2::new(0.0, 4.0) * scale,
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    badge + Vec2::new(-4.0, 1.0) * scale,
-                    badge + Vec2::new(0.0, 5.0) * scale,
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    badge + Vec2::new(4.0, 1.0) * scale,
-                    badge + Vec2::new(0.0, 5.0) * scale,
-                ],
-                stroke,
-            );
+            Spot::Bed => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
 
@@ -615,172 +393,6 @@ impl App {
             ),
         }
     }
-
-    /// Accesos directos arriba a la derecha (como los iconos de una consola).
-    fn shortcuts(&mut self, ui: &mut egui::Ui, area: Rect, time: f64) {
-        let painter = ui.painter().clone();
-        let size = 46.0;
-        let gap = 14.0;
-        let shortcuts = self.visible_shortcuts();
-        let total = shortcuts.len();
-        for (i, shortcut) in shortcuts.into_iter().enumerate() {
-            let from_right = (total - 1 - i) as f32;
-            let center = Pos2::new(
-                area.right() - 64.0 - from_right * (size + gap),
-                area.top() + 40.0,
-            );
-            let rect = Rect::from_center_size(center, Vec2::splat(size));
-            let response = ui.interact(rect, egui::Id::unique(("shortcut", i)), Sense::click());
-            let focused = self.home.focus == HomeFocus::Shortcut(i);
-            let t =
-                ui.ctx()
-                    .animate_bool_with_time(response.id, focused || response.hovered(), 0.15);
-            if focused {
-                theme::selection_glow(&painter, rect, size / 2.0, 1.0, time);
-            }
-            painter.circle_filled(
-                center,
-                size / 2.0,
-                theme::lerp_color(Color32::from_black_alpha(90), theme::surface_hi(), t),
-            );
-            painter.circle_stroke(
-                center,
-                size / 2.0,
-                Stroke::new(
-                    if shortcut == Shortcut::Update {
-                        1.4
-                    } else {
-                        1.0
-                    },
-                    if shortcut == Shortcut::Update {
-                        theme::accent().gamma_multiply(0.75)
-                    } else {
-                        Color32::WHITE.gamma_multiply(0.12)
-                    },
-                ),
-            );
-            if focused {
-                theme::selection_ring(&painter, rect, size / 2.0, 1.0, time);
-            }
-            let icon_col = if shortcut == Shortcut::Update {
-                theme::accent()
-            } else {
-                theme::lerp_color(theme::muted(), theme::text(), t)
-            };
-            draw_shortcut_icon(&painter, shortcut, center, icon_col);
-            if t > 0.05 {
-                painter.text(
-                    center + Vec2::new(0.0, size / 2.0 + 12.0),
-                    Align2::CENTER_TOP,
-                    shortcut.label(),
-                    font(12.0),
-                    theme::text().gamma_multiply(t),
-                );
-            }
-            if response.clicked() {
-                self.home.focus = HomeFocus::Shortcut(i);
-                self.run_shortcut(shortcut);
-            }
-        }
-    }
-}
-
-/// Color que se desliza hacia `target` (transición suave entre consolas).
-fn animated_color(ctx: &egui::Context, key: &str, target: Color32) -> Color32 {
-    let channel = |name: &str, value: u8| {
-        ctx.animate_value_with_time(egui::Id::unique((key, name)), f32::from(value), 0.45)
-            .round() as u8
-    };
-    Color32::from_rgb(
-        channel("r", target.r()),
-        channel("g", target.g()),
-        channel("b", target.b()),
-    )
-}
-
-fn draw_shortcut_icon(
-    painter: &egui::Painter,
-    shortcut: Shortcut,
-    center: Pos2,
-    color: egui::Color32,
-) {
-    let stroke = Stroke::new(2.2, color);
-    match shortcut {
-        Shortcut::Update => {
-            // Flecha hacia abajo dentro de un círculo parcial (actualización disponible).
-            painter.line_segment(
-                [center + Vec2::new(0.0, -9.0), center + Vec2::new(0.0, 5.0)],
-                stroke,
-            );
-            painter.line_segment(
-                [center + Vec2::new(-5.0, 0.0), center + Vec2::new(0.0, 5.5)],
-                stroke,
-            );
-            painter.line_segment(
-                [center + Vec2::new(5.0, 0.0), center + Vec2::new(0.0, 5.5)],
-                stroke,
-            );
-            painter.line_segment(
-                [center + Vec2::new(-7.0, 9.0), center + Vec2::new(7.0, 9.0)],
-                stroke,
-            );
-        }
-        Shortcut::Library => {
-            // Carpeta.
-            let body = Rect::from_center_size(center + Vec2::new(0.0, 2.0), Vec2::new(26.0, 18.0));
-            painter.rect_stroke(body, 3, stroke, egui::StrokeKind::Middle);
-            let tab =
-                Rect::from_min_size(body.left_top() + Vec2::new(0.0, -5.0), Vec2::new(11.0, 5.0));
-            painter.rect_stroke(tab, 2, stroke, egui::StrokeKind::Middle);
-        }
-        Shortcut::Plugins => {
-            // Cuatro módulos; el de arriba a la derecha, girado (= «añadir piezas»).
-            for (dx, dy) in [(-5.5f32, -5.5f32), (-5.5, 5.5), (5.5, 5.5)] {
-                let cell = Rect::from_center_size(center + Vec2::new(dx, dy), Vec2::splat(8.0));
-                painter.rect_stroke(cell, 2, stroke, egui::StrokeKind::Middle);
-            }
-            let c = center + Vec2::new(5.5, -5.5);
-            let diamond = vec![
-                c + Vec2::new(0.0, -5.5),
-                c + Vec2::new(5.5, 0.0),
-                c + Vec2::new(0.0, 5.5),
-                c + Vec2::new(-5.5, 0.0),
-            ];
-            painter.add(egui::Shape::closed_line(diamond, stroke));
-        }
-        Shortcut::Settings => {
-            // Engranaje estilizado (anillo + cuatro muescas cardinales).
-            painter.circle_stroke(center, 7.5, stroke);
-            painter.circle_filled(center, 2.5, color);
-            for (dx, dy) in [(0.0, -11.5), (0.0, 11.5), (-11.5, 0.0), (11.5, 0.0)] {
-                painter.line_segment(
-                    [
-                        center + Vec2::new(dx * 0.72, dy * 0.72),
-                        center + Vec2::new(dx, dy),
-                    ],
-                    stroke,
-                );
-            }
-        }
-        Shortcut::Quit => {
-            // Botón de encendido: arco abierto arriba + trazo vertical.
-            let radius = 11.0;
-            let points: Vec<Pos2> = (0..=24)
-                .map(|i| {
-                    let a = (-60.0 + 300.0 * i as f32 / 24.0 - 90.0).to_radians();
-                    center + Vec2::new(a.cos(), a.sin()) * radius + Vec2::new(0.0, 1.0)
-                })
-                .collect();
-            painter.add(egui::Shape::line(points, stroke));
-            painter.line_segment(
-                [
-                    center + Vec2::new(0.0, -13.0),
-                    center + Vec2::new(0.0, -2.0),
-                ],
-                stroke,
-            );
-        }
-    }
 }
 
 pub fn system_title(system: System) -> &'static str {
@@ -798,7 +410,7 @@ pub fn system_title(system: System) -> &'static str {
     }
 }
 
-pub fn engine_short_name(system: System) -> &'static str {
+fn engine_short_name(system: System) -> &'static str {
     match system {
         System::Arcade => "Titanyx Arcade",
         System::Nes => "Titanyx 8-bit",
@@ -834,5 +446,27 @@ pub fn install_progress_text(name: &str, progress: &titanyx_installer::Progress)
         }
         Progress::Verifying => format!("Verificando {name}…"),
         Progress::Extracting => format!("Instalando {name}…"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Con las flechas se llega a cualquier objeto desde la tele.
+    #[test]
+    fn every_spot_is_reachable_with_the_pad() {
+        let mut reached = vec![Spot::Tv];
+        let mut i = 0;
+        while i < reached.len() {
+            for nav in [Nav::Left, Nav::Right, Nav::Up, Nav::Down] {
+                let next = reached[i].toward(nav);
+                if !reached.contains(&next) {
+                    reached.push(next);
+                }
+            }
+            i += 1;
+        }
+        assert_eq!(reached.len(), Spot::ALL.len(), "{reached:?}");
     }
 }

@@ -4,7 +4,7 @@
 //! Diseño propio de Titanyx: tarjetas oscuras con borde sutil, selectores segmentados
 //! en cápsula, interruptores animados y deslizador de volumen con degradado.
 
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, Vec2};
 use titanyx_launcher::System;
 use titanyx_launcher::arcade::ArcadeEngine;
 
@@ -172,93 +172,40 @@ impl App {
 
         let area = ui.max_rect();
         let time = ui.input(|i| i.time);
-        theme::aurora(ui.painter(), area, theme::accent(), time, 0.55);
+        let _ = time;
+        let spot = match self.settings_view.tab {
+            SettingsTab::Controls => super::home::Spot::Pad,
+            _ => super::home::Spot::Lamp,
+        };
+        self.room_backdrop(ui, spot);
         let painter = ui.painter().clone();
-
-        // Cabecera con volver.
-        let back_center = Pos2::new(area.left() + 64.0, area.top() + 52.0);
-        let back = ui.interact(
-            Rect::from_center_size(back_center, Vec2::splat(44.0)),
-            egui::Id::unique("settings-back"),
-            Sense::click(),
-        );
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(back.id, back.hovered(), 0.12);
-        painter.circle_filled(
-            back_center,
-            22.0,
-            theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
-        );
-        painter.circle_stroke(
-            back_center,
-            22.0,
-            Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.12)),
-        );
-        let chevron = Stroke::new(2.4, theme::text());
-        painter.line_segment(
-            [
-                back_center + Vec2::new(4.0, -8.0),
-                back_center + Vec2::new(-4.0, 0.0),
-            ],
-            chevron,
-        );
-        painter.line_segment(
-            [
-                back_center + Vec2::new(-4.0, 0.0),
-                back_center + Vec2::new(4.0, 8.0),
-            ],
-            chevron,
-        );
-        if back.clicked() {
+        let back_center = Pos2::new(area.left() + 78.0, area.top() + 44.0);
+        if super::consoles::back_button(ui, back_center, false) {
             return self.go_back_from_settings();
         }
         painter.text(
-            back_center + Vec2::new(40.0, -14.0),
-            Align2::LEFT_CENTER,
-            "MOTOR TITANYX",
-            display(13.0),
-            theme::accent(),
-        );
-        painter.text(
-            back_center + Vec2::new(39.0, 10.0),
+            back_center + Vec2::new(40.0, 0.0),
             Align2::LEFT_CENTER,
             "Ajustes",
-            display(32.0),
+            theme::poster(42.0),
             theme::text(),
         );
 
         // Pestañas superiores.
         let mut tx = area.left() + 56.0;
-        let tab_y = area.top() + 104.0;
+        let tab_y = area.top() + 88.0;
         for (idx, tab) in SettingsTab::ALL.into_iter().enumerate() {
             let label = tab.label();
             let w = (label.chars().count() as f32 * 8.4 + 34.0).max(110.0);
             let rect = Rect::from_min_size(Pos2::new(tx, tab_y), Vec2::new(w, 38.0));
-            let resp = ui.interact(
+            let resp = theme::flat_button(
+                ui,
                 rect,
-                egui::Id::unique(("settings-tab", label)),
-                Sense::click(),
-            );
-            let active = self.settings_view.tab == tab;
-            let t = ui.ctx().animate_bool_with_time(resp.id, active, 0.15);
-            painter.rect_filled(
-                rect,
-                19,
-                theme::lerp_color(theme::surface(), theme::accent(), t * 0.9),
-            );
-            let stroke = if focused_tab_btn == Some(idx) {
-                Stroke::new(2.0, theme::accent())
-            } else {
-                Stroke::new(1.0, theme::lerp_color(theme::line(), theme::accent(), t))
-            };
-            painter.rect_stroke(rect, 19, stroke, egui::StrokeKind::Inside);
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
                 label,
-                font(14.5),
-                theme::lerp_color(theme::text(), theme::bg(), t),
+                theme::Look::Plain,
+                self.settings_view.tab == tab,
+                focused_tab_btn == Some(idx),
+                egui::Id::unique(("settings-tab", label)),
             );
             if resp.clicked() {
                 self.settings_view.tab = tab;
@@ -300,7 +247,7 @@ impl App {
         if focused_tab_btn == Some(SettingsTab::ALL.len()) {
             painter.rect_stroke(
                 reset_rect.expand(2.0),
-                21,
+                theme::CORNER,
                 Stroke::new(2.0, theme::accent()),
                 egui::StrokeKind::Outside,
             );
@@ -378,10 +325,10 @@ impl App {
                 let (hw_rect, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::hover());
                 let p = ui.painter().clone();
-                p.rect_filled(hw_rect, 14, theme::bg().gamma_multiply(0.85));
+                p.rect_filled(hw_rect, theme::CORNER, theme::bg().gamma_multiply(0.85));
                 p.rect_stroke(
                     hw_rect,
-                    14,
+                    theme::CORNER,
                     Stroke::new(1.0, theme::accent().gamma_multiply(0.35)),
                     egui::StrokeKind::Inside,
                 );
@@ -1269,8 +1216,8 @@ pub(super) fn settings_card(
     body: impl FnOnce(&mut egui::Ui),
 ) {
     egui::Frame::NONE
-        .fill(theme::surface())
-        .corner_radius(20)
+        .fill(theme::surface().gamma_multiply(0.90))
+        .corner_radius(theme::CORNER)
         .inner_margin(22)
         .stroke(Stroke::new(1.0, theme::line()))
         .show(ui, |ui| {
@@ -1317,6 +1264,7 @@ pub(super) fn mark_focus(
     scroll_to: bool,
     radius: f32,
 ) {
+    let _ = radius;
     if !focused {
         return;
     }
@@ -1325,7 +1273,7 @@ pub(super) fn mark_focus(
     }
     ui.painter().rect_stroke(
         rect.expand(2.0),
-        radius,
+        theme::CORNER,
         Stroke::new(2.0, theme::accent()),
         egui::StrokeKind::Outside,
     );
@@ -1342,10 +1290,10 @@ pub(super) fn segmented_row<T: Copy + PartialEq>(
     let total_w = ui.available_width();
     let (container, _) = ui.allocate_exact_size(Vec2::new(total_w, 40.0), Sense::hover());
     let p = ui.painter().clone();
-    p.rect_filled(container, 20, theme::bg());
+    p.rect_filled(container, theme::CORNER, theme::bg());
     p.rect_stroke(
         container,
-        20,
+        theme::CORNER,
         Stroke::new(1.0, theme::line()),
         egui::StrokeKind::Inside,
     );
@@ -1372,7 +1320,7 @@ pub(super) fn segmented_row<T: Copy + PartialEq>(
                 theme::lerp_color(theme::surface_hi(), theme::accent_deep(), t),
             );
         } else if hover > 0.01 {
-            p.rect_filled(r, 17, theme::surface_hi().gamma_multiply(hover));
+            p.rect_filled(r, theme::CORNER, theme::surface_hi().gamma_multiply(hover));
         }
         let ink = theme::lerp_color(theme::muted(), theme::bg(), t);
         let ink = if !is_active {
@@ -1416,10 +1364,10 @@ fn segmented_grid_2<T: Copy + PartialEq>(
                 .ctx()
                 .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
             if is_active {
-                p.rect_filled(r, 14, theme::accent().gamma_multiply(0.24));
+                p.rect_filled(r, theme::CORNER, theme::accent().gamma_multiply(0.24));
                 p.rect_stroke(
                     r,
-                    14,
+                    theme::CORNER,
                     Stroke::new(1.2, theme::accent()),
                     egui::StrokeKind::Inside,
                 );
@@ -1434,12 +1382,12 @@ fn segmented_grid_2<T: Copy + PartialEq>(
             } else {
                 p.rect_filled(
                     r,
-                    14,
+                    theme::CORNER,
                     theme::lerp_color(theme::bg(), theme::surface_hi(), hover),
                 );
                 p.rect_stroke(
                     r,
-                    14,
+                    theme::CORNER,
                     Stroke::new(1.0, theme::line()),
                     egui::StrokeKind::Inside,
                 );
@@ -1478,7 +1426,7 @@ fn toggle_row(
         .animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
     p.rect_filled(
         rect,
-        14,
+        theme::CORNER,
         theme::lerp_color(
             theme::bg().gamma_multiply(0.75),
             theme::surface_hi(),
@@ -1487,7 +1435,7 @@ fn toggle_row(
     );
     p.rect_stroke(
         rect,
-        14,
+        theme::CORNER,
         Stroke::new(1.0, theme::line()),
         egui::StrokeKind::Inside,
     );
@@ -1501,11 +1449,15 @@ fn toggle_row(
         .animate_bool_with_time(egui::Id::unique(id_salt), *value, 0.14);
     p.rect_filled(
         switch,
-        13,
+        theme::CORNER,
         theme::lerp_color(theme::surface_hi(), theme::accent(), on),
     );
     let knob_x = switch.left() + 13.0 + on * (switch.width() - 26.0);
-    p.circle_filled(Pos2::new(knob_x, switch.center().y), 9.5, Color32::WHITE);
+    p.rect_filled(
+        Rect::from_center_size(Pos2::new(knob_x, switch.center().y), Vec2::new(10.0, 18.0)),
+        theme::CORNER,
+        theme::text(),
+    );
 
     let max_w = (switch.left() - rect.left() - 28.0).max(60.0);
     let t = theme::elide(p, title, &font(14.0), max_w);
@@ -1545,10 +1497,10 @@ fn volume_slider_row(
     let mut changed = false;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
     let p = ui.painter().clone();
-    p.rect_filled(rect, 14, theme::bg().gamma_multiply(0.8));
+    p.rect_filled(rect, theme::CORNER, theme::bg().gamma_multiply(0.8));
     p.rect_stroke(
         rect,
-        14,
+        theme::CORNER,
         Stroke::new(1.0, theme::line()),
         egui::StrokeKind::Inside,
     );
@@ -1620,11 +1572,10 @@ fn volume_slider_row(
         theme::gradient_rect(&p, filled, 4.0, theme::accent(), theme::accent_deep());
     }
     let knob_x = bar.left() + bar.width() * frac;
-    p.circle_filled(Pos2::new(knob_x, bar.center().y), 8.0, Color32::WHITE);
-    p.circle_stroke(
-        Pos2::new(knob_x, bar.center().y),
-        8.0,
-        Stroke::new(1.5, theme::accent()),
+    p.rect_filled(
+        Rect::from_center_size(Pos2::new(knob_x, bar.center().y), Vec2::new(10.0, 18.0)),
+        theme::CORNER,
+        theme::text(),
     );
     mark_focus(ui, rect, focused, scrolled, 14.0);
     changed
@@ -1642,10 +1593,10 @@ fn bios_status_row(
 ) {
     let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
     let p = ui.painter().clone();
-    p.rect_filled(row, 12, theme::bg().gamma_multiply(0.75));
+    p.rect_filled(row, theme::CORNER, theme::bg().gamma_multiply(0.75));
     p.rect_stroke(
         row,
-        12,
+        theme::CORNER,
         Stroke::new(1.0, theme::line()),
         egui::StrokeKind::Inside,
     );
@@ -1697,30 +1648,8 @@ pub(super) fn quiet_pill(
     label: &str,
     id: egui::Id,
 ) -> bool {
-    let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    let r = (rect.height() / 2.0) as u8;
-    painter.rect_filled(
-        rect,
-        r,
-        theme::lerp_color(theme::surface(), theme::surface_hi(), hover),
-    );
-    painter.rect_stroke(
-        rect,
-        r,
-        Stroke::new(1.0, theme::line()),
-        egui::StrokeKind::Inside,
-    );
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        font(13.0),
-        theme::text(),
-    );
-    resp.clicked()
+    let _ = painter;
+    theme::flat_button(ui, rect, label, theme::Look::Plain, false, false, id).clicked()
 }
 
 fn accent_pill(
@@ -1731,43 +1660,13 @@ fn accent_pill(
     primary: bool,
     id: egui::Id,
 ) -> bool {
-    let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    let r = (rect.height() / 2.0) as u8;
-    if primary {
-        theme::gradient_rect(
-            painter,
-            rect,
-            f32::from(r),
-            theme::lerp_color(theme::accent(), Color32::WHITE, 0.12 * hover),
-            theme::accent_deep(),
-        );
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font(13.0),
-            theme::bg(),
-        );
+    let _ = painter;
+    let look = if primary {
+        theme::Look::Primary
     } else {
-        painter.rect_filled(rect, r, theme::accent().gamma_multiply(0.18));
-        painter.rect_stroke(
-            rect,
-            r,
-            Stroke::new(1.0, theme::accent().gamma_multiply(0.6)),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font(13.0),
-            theme::accent(),
-        );
-    }
-    resp.clicked()
+        theme::Look::Plain
+    };
+    theme::flat_button(ui, rect, label, look, false, false, id).clicked()
 }
 
 fn danger_pill(
@@ -1777,28 +1676,6 @@ fn danger_pill(
     label: &str,
     id: egui::Id,
 ) -> bool {
-    let resp = ui.interact(rect, id, Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    let r = (rect.height() / 2.0) as u8;
-    painter.rect_filled(
-        rect,
-        r,
-        theme::lerp_color(theme::bg(), theme::DANGER, 0.25 + 0.65 * hover),
-    );
-    painter.rect_stroke(
-        rect,
-        r,
-        Stroke::new(1.0, theme::DANGER.gamma_multiply(0.75)),
-        egui::StrokeKind::Inside,
-    );
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        font(13.5),
-        Color32::WHITE,
-    );
-    resp.clicked()
+    let _ = painter;
+    theme::flat_button(ui, rect, label, theme::Look::Danger, false, false, id).clicked()
 }
