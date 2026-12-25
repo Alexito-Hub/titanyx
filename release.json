@@ -1,13 +1,13 @@
 {
-  "version": "0.3.0",
-  "tag": "v0.3.0",
-  "installerName": "Titanyx-Setup-0.3.0.exe",
-  "downloadUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.3.0/Titanyx-Setup-0.3.0.exe",
-  "checksumUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.3.0/SHA256SUMS.txt",
+  "version": "0.3.1",
+  "tag": "v0.3.1",
+  "installerName": "Titanyx-Setup-0.3.1.exe",
+  "downloadUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.3.1/Titanyx-Setup-0.3.1.exe",
+  "checksumUrl": "https://github.com/Alexito-Hub/titanyx/releases/download/v0.3.1/SHA256SUMS.txt",
   "releasesUrl": "https://github.com/Alexito-Hub/titanyx/releases/latest",
   "notes": [
-    "Controles de teclado y mando por consola para hasta cuatro jugadores.",
-    "Núcleos 3D integrados con renderizado OpenGL.",
+    "Importación automática de BIOS propias y módulos de PS4 al instalar.",
+    "Descarga opcional del firmware oficial de PS3 con verificación SHA-256.",
     "Guarda en la tarjeta de memoria de PS2 antes de actualizar. Los estados antiguos de PCSX2 son incompatibles.",
     "La compatibilidad de GameCube, Wii, PS3 y PS4 con juegos reales sigue en pruebas."
   ]
