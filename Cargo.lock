@@ -4333,7 +4333,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4374,7 +4374,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-brandgen"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "ico",
@@ -4383,7 +4383,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-input"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "sdl3",
  "titanyx-ipc",
@@ -4393,7 +4393,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-installer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "futures-util",
  "reqwest",
@@ -4409,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-ipc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "interprocess",
  "memmap2",
@@ -4421,7 +4421,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-launcher"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "crossbeam-channel",
  "directories",
@@ -4441,7 +4441,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-library"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "crc32fast",
  "rusqlite",
@@ -4452,7 +4452,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-libretro"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cc",
  "libloading 0.9.1",
@@ -4463,7 +4463,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-plugins"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -4480,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-runner"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -4497,7 +4497,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-scraper"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "futures-util",
  "governor",
@@ -4511,7 +4511,7 @@ dependencies = [
 
 [[package]]
 name = "titanyx-testcore"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "titanyx-libretro",
 ]

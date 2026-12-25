@@ -10,6 +10,11 @@
 # Nunca se versionan juegos, BIOS, firmwares ni partidas: los aporta cada usuario.
 /roms
 /bios
+Titanyx-BIOS/
+Titanyx-PS4/
+*.sprx
+*.rom0
+*.rom
 /saves
 *.sfc
 *.smc

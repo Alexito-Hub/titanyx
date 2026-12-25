@@ -26,7 +26,8 @@ pub fn has_firmware(emulators_dir: &Path) -> bool {
         .join("dev_flash")
         .join("vsh")
         .join("module")
-        .is_dir()
+        .join("vsh.self")
+        .is_file()
         || firmware_package(emulators_dir).is_file()
 }
 

@@ -196,7 +196,12 @@ pub fn try_import_existing_bios(bios_dir: &Path, system_dir: &Path) -> Option<St
         };
         for entry in entries.flatten() {
             let p = entry.path();
-            if is_bios_candidate(&p)
+            if p.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    matches!(ext.to_ascii_lowercase().as_str(), "bin" | "rom" | "rom0")
+                })
+                && is_bios_candidate(&p)
                 && let Ok(name) = install_bios(&p, bios_dir)
             {
                 tracing::info!(bios = %name, from = %dir.display(), "BIOS de PS2 detectada e importada automáticamente");

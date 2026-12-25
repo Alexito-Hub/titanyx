@@ -1,10 +1,38 @@
-//! Instalación real desde las fuentes oficiales (descarga ~13 MB).
+//! Instalación real desde las fuentes oficiales (descarga ~220 MB).
 //!
 //! ```text
 //! cargo test -p titanyx-installer --test real_install -- --ignored --nocapture
 //! ```
 
 use titanyx_installer::{InstallDirs, Package, Progress, http_client, install};
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "descarga 206 MB del servidor de Sony"]
+async fn verifies_ps3_firmware_from_sony() {
+    let root = std::env::temp_dir().join(format!("titanyx-ps3-download-{}", std::process::id()));
+    let dirs = InstallDirs {
+        cores: root.join("cores"),
+        emulators: root.join("emulators"),
+        system: root.join("system"),
+    };
+    let client = http_client().unwrap();
+    let path = install(Package::Ps3Firmware, &dirs, &client, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(path.metadata().unwrap().len(), 206_197_916);
+    assert_eq!(dirs.installed(Package::Ps3Firmware), Some(path.clone()));
+    let cached = install(Package::Ps3Firmware, &dirs, &client, |progress| {
+        assert_eq!(
+            progress,
+            Progress::Resolving,
+            "no debe descargar el firmware dos veces"
+        );
+    })
+    .await
+    .unwrap();
+    assert_eq!(cached, path);
+    std::fs::remove_dir_all(root).unwrap();
+}
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "descarga de internet"]

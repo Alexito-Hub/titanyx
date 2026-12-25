@@ -22,17 +22,41 @@ gastar poca memoria y manejarse al 100 % con mando o teclado.
   valida el `SHA-256` del instalador (`SHA256SUMS.txt`) y actualiza sin perder
   tus juegos, partidas ni ajustes.
 
-Titanyx **no incluye ni descarga juegos, BIOS ni claves**. Para PlayStation 3,
-Titanyx descarga el firmware oficial de Sony cuando corresponde; para PS2 debes
-aportar tu propio volcado de BIOS.
+La descarga pública de Titanyx no contiene juegos, BIOS ni claves. Para
+PlayStation 3, Titanyx puede descargar el firmware oficial de Sony.
 
 ## Instalación rápida (Windows)
 
-Descarga el instalador `Titanyx-Setup-0.3.0.exe` desde la
+Descarga el instalador `Titanyx-Setup-0.3.1.exe` desde la
 [web oficial](https://alexito-hub.github.io/titanyx/) o desde
 [GitHub Releases](https://github.com/Alexito-Hub/titanyx/releases/latest).
 
-## Antes de actualizar a 0.3.0
+### Preparación automática
+
+El instalador interactivo ofrece dos opciones marcadas de forma predeterminada.
+
+- **Importar archivos propios.** Busca la carpeta `Titanyx-BIOS` junto al
+  instalador y en Documentos del usuario, incluso si está sincronizado. También
+  revisa las carpetas habituales de PCSX2, RetroArch y shadPS4. Conserva los
+  archivos existentes. Puedes volver a ejecutar el instalador para importar más.
+- **Descargar el firmware de PS3.** Si falta, descarga la
+  [versión 4.93 de Sony](https://www.playstation.com/es-es/support/hardware/ps3/system-software/)
+  (206 MB), comprueba su SHA-256 y deja el paquete preparado para el primer
+  arranque del núcleo. Sin conexión puedes continuar y reintentar al abrir PS3.
+
+Las actualizaciones silenciosas omiten ambos pasos. Para pasar tus archivos
+entre equipos, conserva esta estructura en tu USB o en Documentos.
+
+| Dentro de `Titanyx-BIOS` | Archivos que puedes aportar |
+|---|---|
+| `ps2/` | Tu [BIOS de PS2](https://pcsx2.net/docs/setup/bios/) sin comprimir, de 4 u 8 MiB, en formato `.bin`, `.rom` o `.rom0` |
+| `sys_modules/` | Tus módulos de [shadPS4](https://github.com/shadps4-emu/shadPS4#firmware-files) en formato ELF, con nombre `libSce*.sprx` |
+| Carpeta principal | `scph1001.bin`, `scph5500.bin`, `scph5501.bin`, `scph5502.bin`, `gba_bios.bin` o `neogeo.zip` |
+
+Conserva tus archivos en privado. Titanyx no los sube a GitHub. Las
+actualizaciones de consola `PS4UPDATE.PUP` y `PS5UPDATE.PUP` no son compatibles.
+
+## Si vienes de una versión anterior a 0.3.0
 
 - **PS2.** Guarda dentro del juego en la tarjeta de memoria antes de actualizar.
   Las tarjetas y la BIOS se conservan. Los estados de «Continuar» del antiguo

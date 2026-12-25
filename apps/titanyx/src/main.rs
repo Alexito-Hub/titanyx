@@ -7,6 +7,7 @@
 mod background;
 mod compat;
 mod controls;
+mod firmware;
 mod installs;
 mod migrate;
 mod nav;
@@ -74,6 +75,12 @@ fn main() -> anyhow::Result<()> {
     // Migra los datos del nombre anterior (Auralix) si hace falta.
     let data = migrate::resolve_data_dir()?;
     std::fs::create_dir_all(&data)?;
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--import-system-files"))
+    {
+        let source = std::env::args_os().nth(2).map(PathBuf::from);
+        firmware::import(&data, source.as_deref());
+        return Ok(());
+    }
 
     let catalog_path = data.join("library.sqlite");
     let catalog = Catalog::open(&catalog_path)?;

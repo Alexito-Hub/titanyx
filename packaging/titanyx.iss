@@ -17,18 +17,28 @@
 AppId={{8C9E5A3F-2C9E-4A3F-9D6B-2A7716E4C9A1}
 AppName=Titanyx
 AppVersion={#MyAppVersion}
+#ifdef PersonalSetup
+AppVerName=Titanyx {#MyAppVersion} (personal, con BIOS y firmware)
+#else
 AppVerName=Titanyx {#MyAppVersion}
+#endif
 AppPublisher=Auralix
 DefaultDirName={autopf}\Titanyx
 DefaultGroupName=Titanyx
 AllowNoIcons=yes
 PrivilegesRequired=lowest
+#ifndef PersonalSetup
 PrivilegesRequiredOverridesAllowed=dialog
+#endif
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesAssociations=yes
 OutputDir={#OutputDir}
+#ifdef PersonalSetup
+OutputBaseFilename=Titanyx-Personal-{#MyAppVersion}
+#else
 OutputBaseFilename=Titanyx-Setup-{#MyAppVersion}
+#endif
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -65,5 +75,14 @@ Root: HKA; Subkey: "Software\Classes\Titanyx.PluginPackage\DefaultIcon"; ValueTy
 Root: HKA; Subkey: "Software\Classes\Titanyx.PluginPackage\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\titanyx.exe"" ""%1"""; Tasks: associateplugin
 
 [Run]
+#ifndef PersonalSetup
+Filename: "{app}\titanyx.exe"; Parameters: "--import-system-files ""{src}\Titanyx-BIOS"""; Tasks: importbios; StatusMsg: "Importando archivos de sistema del usuario…"; Flags: runasoriginaluser waituntilterminated skipifsilent
+#endif
 Filename: "{app}\titanyx.exe"; Description: "Abrir Titanyx al finalizar"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\titanyx.exe"; Flags: nowait skipifnotsilent
+
+#ifdef PersonalSetup
+#include "personal.iss"
+#else
+#include "firmware.iss"
+#endif

@@ -5,7 +5,7 @@
 //! |---|---|---|
 //! | Núcleos libretro y sus archivos | `buildbot.libretro.com` (nightly) | HTTPS |
 //! | RPCS3 | GitHub `RPCS3/rpcs3-binaries-win` | SHA-256 publicado por GitHub |
-//! | Firmware de PS3 | Servidor de actualizaciones de Sony | HTTPS o HTTP, el que publique Sony |
+//! | Firmware de PS3 | Servidor de Sony | SHA-256 fijado en la versión de Titanyx |
 //!
 //! Proceso: resolver URL → descargar en streaming (hash al vuelo, sin cargar
 //! el fichero en RAM) → verificar → extraer en una carpeta temporal →
@@ -86,7 +86,7 @@ impl InstallDirs {
                     .join("vsh")
                     .join("module");
                 let package = self.emulators.join(PS3_FIRMWARE);
-                if installed.is_dir() {
+                if installed.join("vsh.self").is_file() {
                     Some(installed)
                 } else {
                     package.is_file().then_some(package)
@@ -326,8 +326,10 @@ async fn install_arcade_dats(
     Ok(dir)
 }
 
-const SONY_PS3_UPDATELIST: &str =
-    "http://fus01.ps3.update.playstation.net/update/ps3/list/us/ps3-updatelist.txt";
+// El CDN de Sony usa HTTP. El instalador de Windows y la aplicación comparten
+// la URL y la huella de la versión autorizada, sin confiar en una lista remota.
+const PS3_URL: &str = include_str!("../../../packaging/ps3.url.txt");
+const PS3_SHA256: &str = include_str!("../../../packaging/ps3.sha256");
 
 async fn install_ps3_firmware(
     dirs: &InstallDirs,
@@ -335,36 +337,23 @@ async fn install_ps3_firmware(
     progress: &mut impl FnMut(Progress),
 ) -> Result<PathBuf, InstallError> {
     progress(Progress::Resolving);
-    let response = client.get(SONY_PS3_UPDATELIST).send().await?;
-    if !response.status().is_success() {
-        return Err(InstallError::Status(response.status()));
+    if let Some(path) = dirs.installed(Package::Ps3Firmware) {
+        return Ok(path);
     }
-    let list_text = response.text().await?;
-    let pup_url = parse_ps3_updatelist_url(&list_text)
-        .ok_or_else(|| InstallError::NoAsset("lista oficial de firmware PS3".into()))?;
-    tracing::info!(url = %pup_url, "descargando firmware oficial de PS3");
-
     let downloads = dirs.emulators.join(".downloads");
-    tokio::fs::create_dir_all(&downloads).await?;
     let partial = downloads.join(PS3_FIRMWARE);
-    download(client, &pup_url, &partial, None, progress).await?;
+    download_verified(
+        client,
+        PS3_URL.trim(),
+        &partial,
+        PS3_SHA256.trim(),
+        206_197_916,
+        progress,
+    )
+    .await?;
     let target = dirs.emulators.join(PS3_FIRMWARE);
     tokio::fs::rename(&partial, &target).await?;
     Ok(target)
-}
-
-pub fn parse_ps3_updatelist_url(text: &str) -> Option<String> {
-    for line in text.lines() {
-        for field in line.split(';') {
-            if let Some(url) = field.trim().strip_prefix("CDN=") {
-                let u = url.trim();
-                if u.ends_with("/PS3UPDAT.PUP") && u.contains(".ps3.update.playstation.net/") {
-                    return Some(u.to_owned());
-                }
-            }
-        }
-    }
-    None
 }
 
 async fn resolve(package: Package, client: &reqwest::Client) -> Result<Artifact, InstallError> {
@@ -594,14 +583,19 @@ mod tests {
     }
 
     #[test]
-    fn parses_sony_ps3_updatelist_url() {
-        let sample = "# US\nDest=84;CompatibleSystemSoftwareVersion=4.9300-;\nDest=84;ImageVersion=00010b94;SystemSoftwareVersion=4.9300;CDN=http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP;CDN_Timeout=30;\n";
-        assert_eq!(
-            parse_ps3_updatelist_url(sample).as_deref(),
-            Some(
-                "http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP"
-            )
-        );
+    fn ps3_requires_firmware_not_an_empty_module_directory() {
+        let root = std::env::temp_dir().join(format!("ps3-fw-{}", std::process::id()));
+        let dirs = InstallDirs {
+            cores: root.join("cores"),
+            emulators: root.join("emulators"),
+            system: root.join("system"),
+        };
+        let modules = dirs.emulators.join("rpcs3/dev_flash/vsh/module");
+        std::fs::create_dir_all(&modules).unwrap();
+        assert!(dirs.installed(Package::Ps3Firmware).is_none());
+        std::fs::write(modules.join("vsh.self"), b"test").unwrap();
+        assert_eq!(dirs.installed(Package::Ps3Firmware), Some(modules));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
